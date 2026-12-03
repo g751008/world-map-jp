@@ -1,0 +1,1791 @@
+幫我看看「日本 47 都道府縣互動點亮地圖模擬器」，把以下四個待修正問題一次修好，幫我重新產出一份完整的修正版程式碼。:
+==========================================
+上架前可以順手修的 3 個小細節
+這份程式碼的架構很乾淨、資料 47 縣也都完整對應，若打算像世界地圖一樣放到 GitHub Pages 分享，修完下面這三處會更順手：
+1. 手機版頂部導覽列會佔滿螢幕（最關鍵）： 目前頂部 header 套用了 sticky top-0，但裡面放了標題、稱號進度條、三色模式、點擊模式、三顆按鈕，再加上「八大地方」八格迷你進度條。電腦版很壯觀，但用手機直立點開時，頂部會黏死蓋住絕大部分畫面。只要把 sticky top-0 改成 lg:sticky lg:top-0，就能電腦版固定、手機版順暢捲動。
+2. 手機觸控的浮動提示框： map-tooltip 只靠滑鼠移出（mouseleave）隱藏，手機點完縣市後提示框容易停留在畫面上擋住地圖。幫它加上 hidden md:block（手機直接看下方完整的簡介與名物卡片），操作會乾淨很多。
+3. 一個小筆誤＋分享預覽卡片： 第 46 號鹿兒島的日文名 nameJa 誤寫成繁體的 鹿兒島県（日文正式寫法是 鹿児島県；因程式優先用編號 46 比對，不影響地圖點擊，改掉畫面會更講究）。如果準備傳到 LINE，也建議在 head 補上 og:title 與 og:description 標籤，分享時才會出現漂亮的卡片標題。
+================================================
+待修正問題:
+
+確認存在的 3 個問題
+手機版頂部導覽列會遮擋畫面（確實存在）
+
+原始碼位置：<header class="glass-panel sticky top-0 z-30 ...">
+
+影響：頂部區塊內含標題、旅人稱號進度條、三色與點擊模式切換、三顆工具按鈕與八大地方進度條，手機直立瀏覽時會鎖死並佔掉大半畫面。
+
+建議修法：將 sticky top-0 改為 lg:sticky lg:top-0。
+
+觸控裝置浮動提示框容易停留不消失（確實存在）
+
+原始碼位置：<div id="map-tooltip" class="fixed z-50 opacity-0 ...">，且 JS 只在 mouseleave 隱藏。
+
+建議修法：除了幫 #map-tooltip 加上 hidden md:block（或 hidden lg:block），建議比照世界版補上觸控裝置媒體查詢，連橫向平板也能一併涵蓋，並在縮放開始與點擊地圖空白處時強制隱藏：
+
+CSS
+@media (hover: none), (pointer: coarse) {
+  #map-tooltip { display: none !important; }
+}
+鹿兒島日文名筆誤 ＋ 缺少分享預覽標籤（確實存在）
+
+原始碼位置：第 46 筆資料寫成 nameJa: '鹿兒島県'，應修正為日文漢字 鹿児島県（已逐一核對全部 47 筆，其餘 46 筆的日文漢字皆正確，包含 埼玉県、千葉県、静岡県、愛知県、広島県、徳島県、沖縄県 等）。雖然不影響地圖點擊，但修正後若使用者在搜尋框輸入日文「鹿児島」也能順利搜尋到。
+
+Open Graph 標籤：<head> 目前只有 <title>，尚未設定 og:title、og:description、og:type；若要放到 GitHub Pages 並分享到 LINE，補上這些標籤（有截圖的話可再加 og:image）會漂亮很多。
+
+順手檢查出的 1 個額外手機版小細節
+沖繩插圖框標題在極窄手機螢幕可能略超出框線：initMap() 在窄螢幕下會將沖繩虛線框寬度縮至最小 135px（Math.max(135, mapWidth * 0.23)），但裡面的文字 🌺 沖繩縣（琉球群島插圖） 以 10px 繪製加上左邊距 10px 後寬度約 140px，在 360px～390px 寬的手機上右端可能會稍微壓到或超出虛線框。把字樣精簡為 🌺 沖繩縣（琉球群島） 或稍微調小窄螢幕字級就能避免。
+================================================
+
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>日本 47 都道府縣互動點亮地圖模擬器</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Noto Sans TC & Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <!-- D3.js v7 & TopoJSON Client -->
+  <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
+  <style>
+    body {
+      font-family: 'Noto Sans TC', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #0b1120;
+      color: #e2e8f0;
+      overflow-x: hidden;
+    }
+
+    /* 自訂捲軸 */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(11, 17, 32, 0.6);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(100, 116, 139, 0.45);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(148, 163, 184, 0.7);
+    }
+
+    /* 日本海深空夜光背景 */
+    .ocean-bg {
+      background: radial-gradient(circle at 55% 48%, #13223d 0%, #0b1120 68%, #060a14 100%);
+    }
+
+    /* 都道府縣多邊形基礎樣式 */
+    .pref-path {
+      transition: fill 0.2s ease, stroke 0.2s ease, filter 0.2s ease, opacity 0.2s ease;
+      cursor: pointer;
+      vector-effect: non-scaling-stroke;
+    }
+    .pref-path.unchecked {
+      fill: #24344d;
+      stroke: #475569;
+      stroke-width: 0.85;
+    }
+    .pref-path.unchecked:hover {
+      fill: #374e70;
+      stroke: #cbd5e1;
+      stroke-width: 1.3;
+    }
+    .pref-path.dimmed {
+      opacity: 0.24;
+    }
+
+    /* 配色一：璀璨金點亮模式 */
+    .theme-gold .pref-path.checked {
+      fill: #fbbf24;
+      stroke: #fef08a;
+      stroke-width: 1.15;
+      filter: drop-shadow(0 0 7px rgba(251, 191, 36, 0.72));
+    }
+    .theme-gold .pref-path.checked:hover {
+      fill: #fcd34d;
+      stroke: #ffffff;
+      stroke-width: 1.5;
+    }
+
+    /* 配色二：和風櫻花點亮模式 */
+    .theme-sakura .pref-path.checked {
+      fill: #fb7185;
+      stroke: #ffe4e6;
+      stroke-width: 1.15;
+      filter: drop-shadow(0 0 8px rgba(251, 113, 133, 0.78));
+    }
+    .theme-sakura .pref-path.checked:hover {
+      fill: #fda4af;
+      stroke: #ffffff;
+      stroke-width: 1.5;
+    }
+
+    /* 配色三：八大地方霓虹模式 */
+    .theme-region .pref-path.checked.reg-hokkaido {
+      fill: #38bdf8; stroke: #bae6fd; stroke-width: 1.15;
+      filter: drop-shadow(0 0 7px rgba(56, 189, 248, 0.72));
+    }
+    .theme-region .pref-path.checked.reg-tohoku {
+      fill: #2dd4bf; stroke: #ccfbf1; stroke-width: 1.15;
+      filter: drop-shadow(0 0 7px rgba(45, 212, 191, 0.72));
+    }
+    .theme-region .pref-path.checked.reg-kanto {
+      fill: #818cf8; stroke: #e0e7ff; stroke-width: 1.15;
+      filter: drop-shadow(0 0 7px rgba(129, 140, 248, 0.72));
+    }
+    .theme-region .pref-path.checked.reg-chubu {
+      fill: #22c55e; stroke: #bbf7d0; stroke-width: 1.15;
+      filter: drop-shadow(0 0 7px rgba(34, 197, 94, 0.72));
+    }
+    .theme-region .pref-path.checked.reg-kansai {
+      fill: #f43f5e; stroke: #fecdd3; stroke-width: 1.15;
+      filter: drop-shadow(0 0 7px rgba(244, 63, 94, 0.72));
+    }
+    .theme-region .pref-path.checked.reg-chugoku {
+      fill: #fb923c; stroke: #fed7aa; stroke-width: 1.15;
+      filter: drop-shadow(0 0 7px rgba(251, 146, 60, 0.72));
+    }
+    .theme-region .pref-path.checked.reg-shikoku {
+      fill: #facc15; stroke: #fef08a; stroke-width: 1.15;
+      filter: drop-shadow(0 0 7px rgba(250, 204, 21, 0.72));
+    }
+    .theme-region .pref-path.checked.reg-kyushu {
+      fill: #c084fc; stroke: #e9d5ff; stroke-width: 1.15;
+      filter: drop-shadow(0 0 7px rgba(192, 132, 252, 0.72));
+    }
+    .theme-region .pref-path.checked:hover {
+      filter: brightness(1.16) drop-shadow(0 0 9px rgba(255, 255, 255, 0.45));
+      stroke: #ffffff;
+      stroke-width: 1.5;
+    }
+
+    /* 目前檢視中的都道府縣青色發光框 */
+    .pref-path.focused {
+      stroke: #22d3ee !important;
+      stroke-width: 2.2 !important;
+      opacity: 1 !important;
+      filter: drop-shadow(0 0 9px rgba(34, 211, 238, 0.95)) !important;
+    }
+
+    /* 沖繩獨立插圖框樣式 */
+    .okinawa-box {
+      fill: rgba(15, 23, 42, 0.52);
+      stroke: rgba(148, 163, 184, 0.42);
+      stroke-width: 1.2;
+      stroke-dasharray: 5 4;
+      cursor: pointer;
+      transition: fill 0.2s ease, stroke 0.2s ease;
+      vector-effect: non-scaling-stroke;
+    }
+    .okinawa-box:hover {
+      fill: rgba(30, 41, 59, 0.72);
+      stroke: rgba(251, 191, 36, 0.7);
+    }
+
+    /* 地圖都道府縣文字標籤 */
+    .pref-label {
+      pointer-events: none;
+      user-select: none;
+      font-weight: 600;
+      text-anchor: middle;
+      dominant-baseline: central;
+      paint-order: stroke;
+      stroke: rgba(11, 17, 32, 0.92);
+      stroke-linejoin: round;
+      transition: fill 0.2s ease, opacity 0.2s ease;
+    }
+    .pref-label.checked {
+      fill: #ffffff;
+    }
+    .pref-label.unchecked {
+      fill: #cbd5e1;
+    }
+
+    /* 定位波紋動畫 */
+    @keyframes pulse-ring {
+      0% {
+        transform: scale(0.4);
+        opacity: 0.95;
+      }
+      100% {
+        transform: scale(3.6);
+        opacity: 0;
+      }
+    }
+    .pulse-circle {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: pulse-ring 1.3s cubic-bezier(0.215, 0.61, 0.355, 1) forwards;
+      pointer-events: none;
+    }
+
+    /* 玻璃擬態卡片 */
+    .glass-panel {
+      background: rgba(15, 23, 42, 0.85);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+    }
+
+    /* 發光進度條 */
+    .glow-progress {
+      box-shadow: 0 0 12px rgba(251, 191, 36, 0.55);
+    }
+
+    /* 浮動提示框 */
+    #map-tooltip {
+      pointer-events: none;
+      transition: opacity 0.12s ease;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-rose-500/30 selection:text-rose-200">
+
+  <!-- 頂部儀表板與進度控制列 -->
+  <header class="glass-panel sticky top-0 z-30 border-b border-slate-800/80 px-3 sm:px-5 py-3">
+    <div class="max-w-[1720px] mx-auto flex flex-col gap-3">
+      <!-- 第一列：標題、47 都道府縣總進度、三色切換與工具鈕 -->
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <!-- 品牌標題 -->
+        <div class="flex items-center gap-3">
+          <div class="flex items-center justify-center w-10 h-10 rounded-xl bg-gradient-to-br from-rose-500/25 via-amber-500/20 to-sky-500/20 border border-slate-700/80 shadow-inner">
+            <!-- 和風鳥居意象 SVG -->
+            <svg class="w-6 h-6" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M6 12C15 15 33 15 42 12" stroke="#fb7185" stroke-width="3.6" stroke-linecap="round"/>
+              <path d="M10 20H38" stroke="#fbbf24" stroke-width="2.8" stroke-linecap="round"/>
+              <path d="M15 14V40M33 14V40" stroke="#f43f5e" stroke-width="3.4" stroke-linecap="round"/>
+              <path d="M24 14V20" stroke="#fbbf24" stroke-width="3" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <div>
+            <h1 class="text-base sm:text-lg font-bold tracking-tight text-white flex flex-wrap items-center gap-2">
+              日本 47 都道府縣互動點亮地圖
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/15 text-rose-300 border border-rose-500/35">
+                🌸 全日本制霸版
+              </span>
+            </h1>
+            <p class="text-xs text-slate-400">涵蓋 1 都・1 道・2 府・43 縣與沖繩插圖，記錄你的日本旅人足跡</p>
+          </div>
+        </div>
+
+        <!-- 中央制霸進度與旅人稱號 -->
+        <div class="flex-1 min-w-[235px] max-w-md bg-slate-900/85 border border-slate-800 rounded-xl px-3.5 py-2">
+          <div class="flex items-center justify-between mb-1.5 gap-2">
+            <span id="rank-badge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-800 text-cyan-300 border border-slate-700">
+              🧭 初訪東瀛
+            </span>
+            <div class="flex items-baseline gap-2">
+              <span id="counter-text" class="text-base sm:text-lg font-bold text-amber-400 tabular-nums">已點亮：0 / 47</span>
+              <span id="counter-percent" class="text-xs font-semibold text-slate-400 tabular-nums">(0.0%)</span>
+            </div>
+          </div>
+          <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+            <div id="progress-bar" class="h-full bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 rounded-full transition-all duration-300 glow-progress" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <!-- 右側配色、點擊模式與工具按鈕 -->
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- 三種點亮配色切換 -->
+          <div class="inline-flex rounded-xl bg-slate-900/90 p-1 border border-slate-800 text-xs">
+            <button data-theme="gold" class="theme-btn px-2.5 py-1.5 rounded-lg font-medium transition-all bg-amber-500/20 text-amber-300 border border-amber-500/40" title="已點亮呈現璀璨金黃光暈">✨ 璀璨金</button>
+            <button data-theme="sakura" class="theme-btn px-2.5 py-1.5 rounded-lg font-medium transition-all text-slate-400 hover:text-slate-200 border border-transparent" title="已點亮呈現和風櫻花緋紅光暈">🌸 櫻花紅</button>
+            <button data-theme="region" class="theme-btn px-2.5 py-1.5 rounded-lg font-medium transition-all text-slate-400 hover:text-slate-200 border border-transparent" title="依日本八大地方呈現八色霓虹">🌈 八大地方</button>
+          </div>
+
+          <!-- 點擊模式切換 -->
+          <div class="inline-flex rounded-xl bg-slate-900/90 p-1 border border-slate-800 text-xs">
+            <button id="mode-toggle-check" class="px-2.5 py-1.5 rounded-lg font-medium transition-all bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">⚡ 點擊即點亮</button>
+            <button id="mode-toggle-view" class="px-2.5 py-1.5 rounded-lg font-medium transition-all text-slate-400 hover:text-slate-200 border border-transparent">👁 僅檢視</button>
+          </div>
+
+          <button id="btn-random" class="px-3 py-2 rounded-xl text-xs font-medium bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 transition-all flex items-center gap-1">
+            <span>🎲</span> 隨機抽一縣
+          </button>
+          <button id="btn-light-filtered" class="px-3 py-2 rounded-xl text-xs font-medium bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition-all">
+            ⚡ 全選點亮 47 縣
+          </button>
+          <button id="btn-clear-all" class="px-3 py-2 rounded-xl text-xs font-medium bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition-all">
+            清除全部
+          </button>
+        </div>
+      </div>
+
+      <!-- 第二列：日本八大地方迷你進度條 -->
+      <div id="region-badges" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-xs">
+        <!-- 由 JS 動態渲染 -->
+      </div>
+    </div>
+  </header>
+
+  <!-- 主要內容區：左側互動日本地圖 + 右側簡介卡片與 47 都道府縣名錄 -->
+  <main class="flex-1 max-w-[1720px] w-full mx-auto p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+
+    <!-- 左側互動日本地圖區 -->
+    <section id="map-section" class="theme-gold lg:col-span-7 xl:col-span-8 flex flex-col rounded-2xl overflow-hidden border border-slate-800/90 shadow-2xl relative ocean-bg min-h-[480px] lg:min-h-[690px]">
+      <!-- 載入中畫面 -->
+      <div id="map-loading" class="absolute inset-0 z-20 flex flex-col items-center justify-center bg-slate-950/85 backdrop-blur-sm">
+        <div class="w-10 h-10 border-4 border-rose-500/30 border-t-rose-400 rounded-full animate-spin mb-3"></div>
+        <p class="text-sm font-medium text-slate-200">正在載入日本 47 都道府縣向量地圖...</p>
+        <p class="text-xs text-slate-400 mt-1">包含北海道至九州列島與專屬沖繩獨立插圖框</p>
+      </div>
+
+      <!-- 左上角解除篩選高亮按鈕 -->
+      <div class="absolute top-3 left-3 z-10 flex items-center gap-2">
+        <button id="btn-clear-map-filter" class="hidden glass-panel rounded-xl px-3 py-1.5 text-xs font-medium text-amber-300 border border-amber-400/40 hover:bg-amber-500/20 transition-all shadow-lg">
+          ✕ 解除篩選高亮
+        </button>
+      </div>
+
+      <!-- 右上角地圖控制按鈕 -->
+      <div class="absolute top-3 right-3 z-10 flex flex-col gap-1.5">
+        <button id="zoom-in" class="w-10 h-10 rounded-xl glass-panel hover:bg-slate-800/90 text-slate-200 font-bold text-lg flex items-center justify-center shadow-lg transition-all" title="放大">＋</button>
+        <button id="zoom-out" class="w-10 h-10 rounded-xl glass-panel hover:bg-slate-800/90 text-slate-200 font-bold text-lg flex items-center justify-center shadow-lg transition-all" title="縮小">－</button>
+        <button id="zoom-reset" class="w-10 h-10 rounded-xl glass-panel hover:bg-slate-800/90 text-slate-200 text-xs font-semibold flex items-center justify-center shadow-lg transition-all" title="重置全日視角">重置</button>
+        <button id="toggle-labels" class="w-10 h-10 rounded-xl glass-panel bg-amber-500/20 border-amber-400/40 text-amber-200 text-xs font-semibold flex items-center justify-center shadow-lg transition-all" title="切換顯示或隱藏都道府縣地名">地名</button>
+      </div>
+
+      <!-- 左下角圖例 -->
+      <div id="map-legend" class="absolute bottom-3 left-3 z-10 glass-panel rounded-xl px-3 py-2 text-[11px] text-slate-300 flex flex-wrap items-center gap-x-3 gap-y-1.5 shadow-lg">
+        <!-- 由 JS 依配色動態渲染 -->
+      </div>
+
+      <!-- SVG 地圖容器 -->
+      <div id="map-container" class="w-full h-full flex-1 relative">
+        <svg id="japan-map" class="w-full h-full block"></svg>
+      </div>
+
+      <!-- 浮動提示框 -->
+      <div id="map-tooltip" class="fixed z-50 opacity-0 glass-panel rounded-xl px-3 py-2 shadow-2xl border border-slate-700/90 text-xs max-w-[260px]">
+      </div>
+    </section>
+
+    <!-- 右側：選取都道府縣特色卡片 + 47 名錄搜尋篩選 -->
+    <aside class="lg:col-span-5 xl:col-span-4 flex flex-col gap-4 h-full lg:max-h-[calc(100vh-154px)]">
+
+      <!-- 特色簡介卡片 -->
+      <div id="detail-card" class="glass-panel rounded-2xl p-4 shadow-xl border border-slate-800/90 flex flex-col gap-3 shrink-0">
+        <!-- 由 JS 動態渲染 -->
+      </div>
+
+      <!-- 47 都道府縣名錄與篩選面板 -->
+      <div class="glass-panel rounded-2xl p-3.5 shadow-xl border border-slate-800/90 flex flex-col flex-1 min-h-[340px] overflow-hidden">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-sm font-bold text-white flex items-center gap-1.5">
+            <span>🗾</span> 日本 47 都道府縣名錄
+          </h2>
+          <span id="list-count-badge" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 tabular-nums">顯示 47 縣</span>
+        </div>
+
+        <!-- 搜尋框 -->
+        <div class="relative mb-2">
+          <input id="search-input" type="text" placeholder="搜尋中文、日文、英文或名物（如 京都、富士山、和牛、拉麵）..." class="w-full bg-slate-900/90 border border-slate-700/80 focus:border-amber-400 focus:outline-none rounded-xl pl-9 pr-8 py-2 text-xs text-slate-100 placeholder-slate-500 transition-colors" />
+          <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-xs">🔍</span>
+          <button id="search-clear" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs">✕</button>
+        </div>
+
+        <!-- 八大地方篩選標籤 -->
+        <div id="filter-tabs" class="flex flex-wrap gap-1.5 mb-2">
+          <!-- 由 JS 動態產生 -->
+        </div>
+
+        <!-- 點亮狀態與地圖聚焦開關 -->
+        <div class="flex items-center justify-between gap-2 mb-2.5 text-[11px]">
+          <div class="flex items-center gap-1.5">
+            <span class="text-slate-400">狀態：</span>
+            <button data-status="all" class="status-filter-btn px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40 font-medium">全部</button>
+            <button data-status="checked" class="status-filter-btn px-2 py-0.5 rounded-lg bg-slate-800/80 text-slate-400 border border-slate-700/60 hover:text-slate-200">已點亮</button>
+            <button data-status="unchecked" class="status-filter-btn px-2 py-0.5 rounded-lg bg-slate-800/80 text-slate-400 border border-slate-700/60 hover:text-slate-200">未點亮</button>
+          </div>
+          <label class="inline-flex items-center gap-1.5 text-slate-400 cursor-pointer select-none">
+            <input id="chk-dim-unmatched" type="checkbox" checked class="accent-amber-400 rounded" />
+            <span>地圖聚焦篩選</span>
+          </label>
+        </div>
+
+        <!-- 都道府縣列表 -->
+        <div id="pref-list" class="flex-1 overflow-y-auto pr-1 space-y-1.5">
+          <!-- 由 JS 動態渲染 -->
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- 清除全部自訂確認彈窗 -->
+  <div id="clear-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4">
+    <div class="glass-panel rounded-2xl max-w-sm w-full p-5 border border-slate-700 shadow-2xl">
+      <h3 class="text-base font-bold text-white mb-2 flex items-center gap-2">
+        <span class="text-rose-400">⚠️</span> 確定要清除全部日本足跡紀錄嗎？
+      </h3>
+      <p class="text-xs text-slate-300 leading-relaxed mb-4">
+        這將會熄滅地圖上所有已點亮的日本都道府縣，並清空瀏覽器本機儲存的足跡進度。此動作無法復原。
+      </p>
+      <div class="flex items-center justify-end gap-2">
+        <button id="modal-cancel" class="px-3.5 py-2 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-all">取消</button>
+        <button id="modal-confirm" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-500 hover:bg-rose-400 text-white transition-all shadow-lg">確定清除</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 輕量提示訊息 (Toast) -->
+  <div id="toast-box" class="fixed bottom-5 right-5 z-50 pointer-events-none opacity-0 translate-y-2 transition-all duration-200 glass-panel border border-amber-500/40 text-amber-200 text-xs font-medium px-4 py-2.5 rounded-xl shadow-2xl">
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. 日本 47 都道府縣完整資料集（JIS 代碼 1～47，涵蓋 1都 1道 2府 43縣）
+    // =========================================================================
+    const JAPAN_PREFECTURES = [
+      // ==================== 北海道 (1) ====================
+      {
+        id: 1, nameZh: '北海道', nameJa: '北海道', nameEn: 'Hokkaido', type: '道', region: '北海道',
+        emoji: '❄️', capital: '札幌市', nickname: '北國大地・粉雪王國',
+        tags: ['札幌雪祭', '富良野薰衣草', '函館百萬夜景'],
+        specialties: '帝王蟹與海鮮丼、湯咖哩、成吉思汗烤羊肉、白色戀人、霜淇淋',
+        desc: '日本面積最廣闊的北國大地，春夏擁有富良野薰衣草花海與美瑛拼布丘陵，冬季則化身世界級粉雪滑雪天堂。小樽運河、登別地獄谷溫泉與鮮甜滿溢的北海道海味令人百去不厭。',
+        labelOffset: [4, 6]
+      },
+
+      // ==================== 東北 (6) ====================
+      {
+        id: 2, nameZh: '青森縣', nameJa: '青森県', nameEn: 'Aomori', type: '縣', region: '東北',
+        emoji: '🍎', capital: '青森市', nickname: '蘋果王國・睡魔之鄉',
+        tags: ['弘前城櫻花', '奧入瀨溪流', '青森睡魔祭'],
+        specialties: '青森富士蘋果與派、大間黑鮪魚、陸奧灣帆立貝、煎餅湯',
+        desc: '本州最北端的山海秘境，以日本產量第一的香甜青森蘋果、盛夏氣勢磅礴的「青森睡魔祭」巨型花燈，以及絕美紅葉步道奧入瀨溪流與弘前城櫻花河道聞名海內外。',
+        labelOffset: [0, 4]
+      },
+      {
+        id: 3, nameZh: '岩手縣', nameJa: '岩手県', nameEn: 'Iwate', type: '縣', region: '東北',
+        emoji: '🍜', capital: '盛岡市', nickname: '黃金文化・廣闊北國',
+        tags: ['平泉中尊寺金色堂', '淨土之濱', '小岩井農場'],
+        specialties: '盛岡三大麵（碗子蕎麥麵、冷麵、炸醬麵）、前澤牛、南部鐵器',
+        desc: '日本本州面積最大的縣，擁有世界遺產平泉中尊寺金色堂與湛藍白岩交織的淨土之濱，並以挑戰食量極限的「盛岡碗子蕎麥麵」及日本棒球傳奇巨星故鄉著稱。',
+        labelOffset: [4, 2]
+      },
+      {
+        id: 4, nameZh: '宮城縣', nameJa: '宮城県', nameEn: 'Miyagi', type: '縣', region: '東北',
+        emoji: '🐮', capital: '仙台市', nickname: '杜之都・東北門戶',
+        tags: ['日本三景松島', '藏王御釜與狐狸村', '仙台七夕祭'],
+        specialties: '仙台炭烤厚切牛舌、毛豆奶昔、松島烤牡蠣、魚板',
+        desc: '東北政經中心仙台市所在，以戰國名將伊達政宗的青葉城跡與綠樹成蔭的「杜之都」聞名。外海星羅棋布的松島名列日本三景，炭火焦香的厚切牛舌更是必吃靈魂美食。',
+        labelOffset: [6, 2]
+      },
+      {
+        id: 5, nameZh: '秋田縣', nameJa: '秋田県', nameEn: 'Akita', type: '縣', region: '東北',
+        emoji: '🐕', capital: '秋田市', nickname: '秋田犬故鄉・秘湯雪國',
+        tags: ['乳頭溫泉鄉', '角館武家屋敷', '秋田竿燈祭'],
+        specialties: '烤米棒火鍋、稻庭烏龍麵、比內地雞親子丼、秋田清酒',
+        desc: '孕育忠犬八公「秋田犬」與優質越光米清酒的東北雪國。深山裡宛如時光靜止的乳頭溫泉鄉「鶴之湯」、春季垂櫻綻放的角館小京都與田澤湖深藍湖水皆美得像幅畫。',
+        labelOffset: [-4, 2]
+      },
+      {
+        id: 6, nameZh: '山形縣', nameJa: '山形県', nameEn: 'Yamagata', type: '縣', region: '東北',
+        emoji: '🍒', capital: '山形市', nickname: '溫泉水果王國・大正浪漫',
+        tags: ['銀山溫泉雪景', '藏王樹冰', '山寺立石寺'],
+        specialties: '山形櫻桃、米澤牛、芋煮鍋、冷拉麵',
+        desc: '日本唯一全部市町村皆湧出溫泉的「溫泉王國」，每逢冬夜點起瓦斯燈的大正浪漫「銀山溫泉」與壯觀的藏王雪怪樹冰享譽世界，更盛產晶瑩剔透的頂級紅櫻桃與米澤和牛。',
+        labelOffset: [-2, 2]
+      },
+      {
+        id: 7, nameZh: '福島縣', nameJa: '福島県', nameEn: 'Fukushima', type: '縣', region: '東北',
+        emoji: '🍑', capital: '福島市', nickname: '鐵道絕景・桃源秘境',
+        tags: ['大內宿茅草屋', '只見線鐵道', '五色沼湖群'],
+        specialties: '喜多方拉麵、大蔥蕎麥麵、福島水蜜桃、圓盤餃子',
+        desc: '橫跨海濱、中通與會津三地的自然寶庫。保留江戶驛站風貌的大內宿、被譽為世界最浪漫鐵道的「只見線」雪橋倒影、鶴城與磐梯山五色沼皆展現令人屏息的四季絕景。',
+        labelOffset: [2, 2]
+      },
+
+      // ==================== 關東 (7) ====================
+      {
+        id: 8, nameZh: '茨城縣', nameJa: '茨城県', nameEn: 'Ibaraki', type: '縣', region: '關東',
+        emoji: '🌼', capital: '水戶市', nickname: '花海之國・納豆故鄉',
+        tags: ['國營常陸海濱公園', '水戶偕樂園', '袋田瀑布'],
+        specialties: '水戶納豆、常陸牛、安康魚火鍋、茨城哈密瓜與地瓜',
+        desc: '距離東京僅約一小時車程的花海秘境！常陸海濱公園春季漫山粉蝶花藍海與秋季火紅掃帚草震撼國際，更有日本三名園之一的水戶偕樂園梅林與壯麗的袋田瀑布。',
+        labelOffset: [10, 2]
+      },
+      {
+        id: 9, nameZh: '栃木縣', nameJa: '栃木県', nameEn: 'Tochigi', type: '縣', region: '關東',
+        emoji: '🍓', capital: '宇都宮市', nickname: '日光世界遺產・草莓王國',
+        tags: ['日光東照宮', '足利紫藤花公園', '鬼怒川溫泉'],
+        specialties: '宇都宮煎餃、栃木草莓、日光湯波（豆皮）、佐野拉麵',
+        desc: '擁有金碧輝煌世界遺產「日光東照宮」與奧日光紅葉秘境的關東北部門戶，並以連年稱霸日本產量的香甜栃木草莓、宇都宮餃子文化及夢幻的足利大紫藤瀑布聞名。',
+        labelOffset: [0, 0]
+      },
+      {
+        id: 10, nameZh: '群馬縣', nameJa: '群馬県', nameEn: 'Gunma', type: '縣', region: '關東',
+        emoji: '♨️', capital: '前橋市', nickname: '日本第一名湯・山岳溫泉鄉',
+        tags: ['草津溫泉湯畑', '伊香保石段街', '富岡製絲廠'],
+        specialties: '水澤烏龍麵、烤饅頭、上州和牛、高崎達摩不倒翁',
+        desc: '坐擁連續多年榮登日本溫泉百選第一名「草津溫泉」的湯泉大縣，漫步熱氣騰騰的湯畑木棧道、欣賞傳統揉湯秀，或是探訪神隱少女靈感之一的四萬溫泉與伊香保石階老街都極富韻味。',
+        labelOffset: [-4, 0]
+      },
+      {
+        id: 11, nameZh: '埼玉縣', nameJa: '埼玉県', nameEn: 'Saitama', type: '縣', region: '關東',
+        emoji: '🕰️', capital: '埼玉市', nickname: '小江戶川越・鐵道動漫城',
+        tags: ['川越一番街時之鐘', '秩父羊山芝櫻', '大宮鐵道博物館'],
+        specialties: '川越鰻魚飯與地瓜甜點、草加仙貝、秩父味噌豬排',
+        desc: '緊鄰東京北側的宜居大縣，保存最完整黑瓦藏造建築的「小江戶川越」讓旅人一秒穿越百年時光，此外還有鐵道迷聖地大宮鐵道博物館與春日滿山粉紅的秩父芝櫻。',
+        labelOffset: [0, -2]
+      },
+      {
+        id: 12, nameZh: '千葉縣', nameJa: '千葉県', nameEn: 'Chiba', type: '縣', region: '關東',
+        emoji: '🏰', capital: '千葉市', nickname: '空中門戶・夢想國度',
+        tags: ['東京迪士尼度假區', '成田山新勝寺', '房總半島海岸'],
+        specialties: '千葉落花生、勝浦擔擔麵、銚子鮮魚壽司、醬油釀造',
+        desc: '擁有日本最大國際航空門戶成田機場與令全球大小朋友圓夢的「東京迪士尼度假區」。往南深入房總半島則可欣賞絕美太平洋日出、鋸山百尺觀音與佐原水鄉古鎮風情。',
+        labelOffset: [12, 8]
+      },
+      {
+        id: 13, nameZh: '東京都', nameJa: '東京都', nameEn: 'Tokyo', type: '都', region: '關東',
+        emoji: '🗼', capital: '新宿區', nickname: '世界大都會・傳統與未來交會',
+        tags: ['淺草雷門晴空塔', '澀谷原宿新宿', '東京鐵塔與銀座'],
+        specialties: '江戶前壽司、文字燒、東京拉麵、人形燒、世界級米其林美食',
+        desc: '全球最具活力的超級都會與日本唯一稱「都」的行政區。從千年香火的淺草寺、靜謐的明治神宮，到澀谷十字路口、秋葉原次文化與銀座尖端時尚，每條巷弄都藏著驚喜。',
+        labelOffset: [12, -2]
+      },
+      {
+        id: 14, nameZh: '神奈川縣', nameJa: '神奈川県', nameEn: 'Kanagawa', type: '縣', region: '關東',
+        emoji: '🚃', capital: '橫濱市', nickname: '港都浪漫・鎌倉湘南',
+        tags: ['橫濱港未來21', '鎌倉大佛與江之電', '箱根溫泉蘆之湖'],
+        specialties: '橫濱中華街包子、家系拉麵、湘南吻仔魚丼、箱根黑蛋',
+        desc: '匯聚所有日本經典旅行元素的完美縣份：橫濱紅磚倉庫海港夜景、搭江之電穿梭《灌籃高手》平交道的湘南鎌倉古都，以及遠眺富士山倒影的箱根溫泉與大涌谷纜車。',
+        labelOffset: [6, 10]
+      },
+
+      // ==================== 中部 (9) ====================
+      {
+        id: 15, nameZh: '新潟縣', nameJa: '新潟県', nameEn: 'Niigata', type: '縣', region: '中部',
+        emoji: '🌾', capital: '新潟市', nickname: '越光米之鄉・日本酒王國',
+        tags: ['越後湯澤滑雪場', '清津峽藝術隧道', '佐渡島盆舟'],
+        specialties: '魚沼越光米、新潟清酒、片木盒蕎麥麵、醬汁豬排丼',
+        desc: '日本海沿岸的豐饒雪國，以入口甘甜的「魚沼越光米」與全日本酒造數量最多的淡麗清酒傲視群雄。越後妻有大地藝術祭的清津峽水鏡隧道與冬季豪雪滑雪場更是攝影與雪友必訪。',
+        labelOffset: [-2, 4]
+      },
+      {
+        id: 16, nameZh: '富山縣', nameJa: '富山県', nameEn: 'Toyama', type: '縣', region: '中部',
+        emoji: '🏔️', capital: '富山市', nickname: '立山連峰・天然魚塘',
+        tags: ['立山黑部大雪壁', '黑部峽谷小火車', '雨晴海岸'],
+        specialties: '富山灣白蝦、螢光魷魚、富山黑拉麵、鱒魚壽司',
+        desc: '背靠海拔三千公尺的立山連峰、面朝深邃的富山灣，形成世界罕見的四千公尺高低落差地形。春季高達十餘公尺的立山黑部「雪之大谷」與「富山灣寶石」白蝦料理令人驚艷。',
+        labelOffset: [-2, -2]
+      },
+      {
+        id: 17, nameZh: '石川縣', nameJa: '石川県', nameEn: 'Ishikawa', type: '縣', region: '中部',
+        emoji: '✨', capital: '金澤市', nickname: '百萬石工藝・北陸小京都',
+        tags: ['金澤兼六園', '東茶屋街金箔', '21世紀美術館'],
+        specialties: '金箔霜淇淋、近江町市場海鮮丼、加賀料理、能登牛',
+        desc: '承襲加賀百萬石武家美學的工藝之都，日本三名園「兼六園」、江戶風情東茶屋街與前衛的 21 世紀美術館共譜金澤優雅氣質，更生產全日本超過九成九的璀璨金箔工藝。',
+        labelOffset: [-10, -2]
+      },
+      {
+        id: 18, nameZh: '福井縣', nameJa: '福井県', nameEn: 'Fukui', type: '縣', region: '中部',
+        emoji: '🦕', capital: '福井市', nickname: '恐龍王國・越前蟹名鄉',
+        tags: ['福井縣立恐龍博物館', '東尋坊懸崖', '曹洞宗永平寺'],
+        specialties: '越前松葉蟹、越前蘿蔔泥蕎麥麵、醬汁豬排丼、羽二重餅',
+        desc: '日本出土最多恐龍化石的「恐龍王國」，坐擁世界三大恐龍博物館之一，以及氣勢雄渾的柱狀節理斷崖東尋坊、千年禪修古剎永平寺，更是冬季頂級名蟹「越前蟹」產地。',
+        labelOffset: [-10, 4]
+      },
+      {
+        id: 19, nameZh: '山梨縣', nameJa: '山梨県', nameEn: 'Yamanashi', type: '縣', region: '中部',
+        emoji: '🗻', capital: '甲府市', nickname: '富士山北麓・水果美酒之鄉',
+        tags: ['河口湖逆富士', '忍野八海', '昇仙峽紅葉'],
+        specialties: '餺飥麵（餺飥鍋）、甲州葡萄酒、麝香葡萄與水蜜桃、桔梗信玄餅',
+        desc: '擁抱富士山北側絕景「富士五湖」的群山盆地，河口湖畔的櫻花、紅葉與新倉山淺間公園五重塔同框富士山成為全球經典明信片，並以日本葡萄酒發源地與香甜葡萄聞名。',
+        labelOffset: [0, 4]
+      },
+      {
+        id: 20, nameZh: '長野縣', nameJa: '長野県', nameEn: 'Nagano', type: '縣', region: '中部',
+        emoji: '🐒', capital: '長野市', nickname: '日本屋脊・阿爾卑斯淨土',
+        tags: ['上高地大正池', '輕井澤度假村', '地獄谷雪猴泡湯'],
+        specialties: '信州蕎麥麵、野澤菜烤包（おやき）、信州味噌與蘋果',
+        desc: '擁有「日本阿爾卑斯」壯闊山脈的長壽健康大縣，神降之地「上高地」清澈如鏡、輕井澤森林避暑勝地優雅迷人，冬季更能見到舉世聞名的地獄谷野生雪猴泡溫泉奇景。',
+        labelOffset: [-2, 4]
+      },
+      {
+        id: 21, nameZh: '岐阜縣', nameJa: '岐阜県', nameEn: 'Gifu', type: '縣', region: '中部',
+        emoji: '🏡', capital: '岐阜市', nickname: '童話合掌村・飛驒古街',
+        tags: ['白川鄉合掌村', '飛驒高山老街', '下呂溫泉'],
+        specialties: '飛驒牛握壽司與朴葉味噌、高山拉麵、五平餅、栗金團',
+        desc: '深山秘境與江戶歷史完美保存的飛驒美濃大地。世界遺產「白川鄉合掌村」冬季點燈如夢似幻，加上日本三大名泉之下呂溫泉、高山古街與入口即化的頂級飛驒和牛讓人難忘。',
+        labelOffset: [-2, 4]
+      },
+      {
+        id: 22, nameZh: '靜岡縣', nameJa: '静岡県', nameEn: 'Shizuoka', type: '縣', region: '中部',
+        emoji: '🍵', capital: '靜岡市', nickname: '富士茶鄉・伊豆半島溫泉',
+        tags: ['三保松原望富士', '熱海與伊豆溫泉', '大井川蒸汽火車'],
+        specialties: '靜岡煎茶與抹茶、濱松鰻魚飯與餃子、靜岡黑關東煮、櫻花蝦',
+        desc: '坐擁富士山南面壯麗山姿與全日本最高產量頂級綠茶的陽光大縣。從伊豆半島蔚藍海岸溫泉、小丸子的故鄉清水港，到茶香滿溢的茶園與富士宮炒麵，四季氣候皆溫暖宜人。',
+        labelOffset: [2, 8]
+      },
+      {
+        id: 23, nameZh: '愛知縣', nameJa: '愛知県', nameEn: 'Aichi', type: '縣', region: '中部',
+        emoji: '🏯', capital: '名古屋市', nickname: '戰國三英傑・製造業心臟',
+        tags: ['名古屋城金鯱', '吉卜力公園', '犬山城國寶'],
+        specialties: '鰻魚飯三吃、味噌豬排、手羽先炸雞翅、名古屋早餐紅豆吐司',
+        desc: '織田信長、豐臣秀吉與德川家康三位戰國英傑的誕生舞台，也是豐田汽車等日本製造業心臟。除了雄偉的名古屋城與夢幻吉卜力公園，獨具一格的濃郁「名古屋飯」更是饕客最愛。',
+        labelOffset: [2, 6]
+      },
+
+      // ==================== 近畿／關西 (7) ====================
+      {
+        id: 24, nameZh: '三重縣', nameJa: '三重県', nameEn: 'Mie', type: '縣', region: '近畿',
+        emoji: '⛩️', capital: '津市', nickname: '日本心靈故鄉・忍者與珍珠',
+        tags: ['伊勢神宮', '名花之里燈海', '熊野古道與伊賀忍者'],
+        specialties: '松阪牛、伊勢龍蝦、赤福麻糬、伊勢烏龍麵',
+        desc: '被譽為日本人一生必參拜一次的最高聖地「伊勢神宮」所在，同時孕育神秘的伊賀忍者文化、世界首創人工養殖珍珠的鳥羽海灣，以及三大和牛之首「松阪牛」與鮮美伊勢龍蝦。',
+        labelOffset: [4, 6]
+      },
+      {
+        id: 25, nameZh: '滋賀縣', nameJa: '滋賀県', nameEn: 'Shiga', type: '縣', region: '近畿',
+        emoji: '⛵', capital: '大津市', nickname: '琵琶湖水鄉・近江商道',
+        tags: ['日本第一大湖琵琶湖', '白鬚神社水上鳥居', '國寶彥根城'],
+        specialties: '近江牛、鮒壽司、Club Harie 年輪蛋糕、燒鯖魚素麵',
+        desc: '日本最大淡水湖「琵琶湖」佔據縣域約六分之一面積，湖畔矗立夢幻的白鬚神社水上鳥居與可愛吉祥物「彥根喵」鎮守的國寶彥根城，並以歷史最悠久的三大和牛「近江牛」著稱。',
+        labelOffset: [2, -2]
+      },
+      {
+        id: 26, nameZh: '京都府', nameJa: '京都府', nameEn: 'Kyoto', type: '府', region: '近畿',
+        emoji: '👘', capital: '京都市', nickname: '千年古都・和風文化殿堂',
+        tags: ['清水寺與金閣寺', '伏見稻荷千本鳥居', '嵐山竹林與天橋立'],
+        specialties: '宇治抹茶甜點、京懷石與湯豆腐、八橋生菓子、京漬物',
+        desc: '作為日本首都長達千年的傳統美學殿堂，坐擁十七處世界文化遺產，從祇園花見小路、伏見稻荷朱紅千本鳥居到嵐山渡月橋，往北更延伸至日本三景「天橋立」與伊根舟屋秘境。',
+        labelOffset: [-6, -4]
+      },
+      {
+        id: 27, nameZh: '大阪府', nameJa: '大阪府', nameEn: 'Osaka', type: '府', region: '近畿',
+        emoji: '🐙', capital: '大阪市', nickname: '天下廚房・熱情關西心臟',
+        tags: ['道頓堀心齋橋', '日本環球影城USJ', '大阪城公園'],
+        specialties: '章魚燒、大阪燒、新世界串炸、551肉包、河豚料理',
+        desc: '充滿笑聲、霓虹與美食香氣的「天下廚房」！從道頓堀固力果跑跑人看板、熱鬧的黑門市場、刺激好玩的日本環球影城，到滿街酥香誘人的章魚燒與串炸，盡顯關西豪爽人情味。',
+        labelOffset: [-10, 0]
+      },
+      {
+        id: 28, nameZh: '兵庫縣', nameJa: '兵庫県', nameEn: 'Hyogo', type: '縣', region: '近畿',
+        emoji: '🏰', capital: '神戶市', nickname: '白鷺名城・異國港都',
+        tags: ['國寶姬路城', '神戶港異人館', '有馬與城崎溫泉'],
+        specialties: '神戶牛排、明石燒、神戶洋菓子甜點、丹波黑豆',
+        desc: '從日本海跨越至瀨戶內海的多樣寶庫！擁有雪白如白鷺展翅的世界遺產「姬路城」、浪漫優雅的神戶北野異人館與千萬夜景、古湯有馬金泉與城崎七外湯，還有風靡全球的神戶牛。',
+        labelOffset: [-6, -2]
+      },
+      {
+        id: 29, nameZh: '奈良縣', nameJa: '奈良県', nameEn: 'Nara', type: '縣', region: '近畿',
+        emoji: '🦌', capital: '奈良市', nickname: '大和古都・神鹿之鄉',
+        tags: ['奈良公園梅花鹿', '東大寺大佛', '吉野山千本櫻'],
+        specialties: '柿葉壽司、葛粉麻糬、中谷堂艾草麻糬、大佛布丁',
+        desc: '比京都更早的日本古代平城京所在，處處是超過一千三百年歷史的國寶古寺。在奈良公園餵食會點頭鞠躬的可愛神鹿、仰望世界最大木造殿堂東大寺大佛，春季吉野山更滿山櫻雪。',
+        labelOffset: [0, 4]
+      },
+      {
+        id: 30, nameZh: '和歌山縣', nameJa: '和歌山県', nameEn: 'Wakayama', type: '縣', region: '近畿',
+        emoji: '🍊', capital: '和歌山市', nickname: '紀伊靈場・蜜柑海濱',
+        tags: ['高野山與熊野古道', '那智瀑布三重塔', '白濱溫泉與貓站長'],
+        specialties: '和歌山拉麵、紀州南高梅、有田蜜柑、勝浦生鮪魚',
+        desc: '坐擁世界遺產朝聖之路「熊野古道」與佛教聖地高野山，壯觀的那智大瀑布與朱紅三重塔構成絕美神域景致；沿海的白濱白沙溫泉、可愛貓咪小玉站長電車與香甜蜜柑同樣療癒。',
+        labelOffset: [-2, 10]
+      },
+
+      // ==================== 中國 (5) ====================
+      {
+        id: 31, nameZh: '鳥取縣', nameJa: '鳥取県', nameEn: 'Tottori', type: '縣', region: '中國',
+        emoji: '🐪', capital: '鳥取市', nickname: '砂丘秘境・名偵探柯南故鄉',
+        tags: ['鳥取砂丘', '柯南小鎮北榮町', '浦富海岸'],
+        specialties: '松葉蟹、二十世紀梨、鳥取和牛、牛骨拉麵',
+        desc: '日本人口最少卻獨具奇景的山陰秘境！面向日本海綿延十六公里的「鳥取砂丘」宛如迷你撒哈拉，同時也是《名偵探柯南》與《鬼太郎》兩大漫畫名家的故鄉，冬季松葉蟹極其肥美。',
+        labelOffset: [0, -4]
+      },
+      {
+        id: 32, nameZh: '島根縣', nameJa: '島根県', nameEn: 'Shimane', type: '縣', region: '中國',
+        emoji: '🎀', capital: '松江市', nickname: '神話結緣之國・日本美肌湯',
+        tags: ['出雲大社結緣', '足立美術館庭園', '國寶松江城與石見銀山'],
+        specialties: '出雲割子蕎麥麵、宍道湖蜆湯、島根和牛、和菓子',
+        desc: '日本神話之鄉，每年農曆十月日本全國八百萬神明齊聚「出雲大社」共商人間良緣。境內還有連續二十餘年蟬聯日本第一庭園的足立美術館、宍道湖夕陽與美肌玉造溫泉。',
+        labelOffset: [-4, -4]
+      },
+      {
+        id: 33, nameZh: '岡山縣', nameJa: '岡山県', nameEn: 'Okayama', type: '縣', region: '中國',
+        emoji: '🍑', capital: '岡山市', nickname: '晴天之國・桃太郎故鄉',
+        tags: ['倉敷美觀地區', '岡山後樂園', '瀨戶大橋'],
+        specialties: '清水白桃、晴王麝香葡萄、吉備糰子、多蜜醬豬排丼',
+        desc: '因全年降雨少、陽光充沛而被譽為「晴天之國」，也是家喻戶曉桃太郎傳說的發源地。白牆黑瓦垂柳搖曳的「倉敷美觀」運河老街、日本三名園岡山後樂園與頂級白桃葡萄令人著迷。',
+        labelOffset: [0, 2]
+      },
+      {
+        id: 34, nameZh: '廣島縣', nameJa: '廣島県', nameEn: 'Hiroshima', type: '縣', region: '中國',
+        emoji: '🦪', capital: '廣島市', nickname: '和平之城・嚴島海上鳥居',
+        tags: ['宮島嚴島神社', '原爆圓頂和平公園', '尾道島波海道單車'],
+        specialties: '廣島燒、宮島烤牡蠣、紅葉饅頭、尾道拉麵、瀨戶內檸檬',
+        desc: '擁有兩座世界文化遺產的瀨戶內海大縣：漲潮時如浮於海面的日本三景「宮島嚴島神社」大鳥居與祈願世界和平的原爆圓頂；熱愛單車者更不可錯過跳島絕景「島波海道」。',
+        labelOffset: [-2, 4]
+      },
+      {
+        id: 35, nameZh: '山口縣', nameJa: '山口県', nameEn: 'Yamaguchi', type: '縣', region: '中國',
+        emoji: '🐡', capital: '山口市', nickname: '本州最西端・絕景跨海橋',
+        tags: ['角島大橋翡翠海', '元乃隅神社百鳥居', '錦帶橋與秋芳洞'],
+        specialties: '下關河豚刺身、瓦片蕎麥麵、岩國壽司、獺祭清酒',
+        desc: '三面環海的本州最西端，擁有絕美藍海公路「角島大橋」、沿著斷崖蜿蜒入海的元乃隅稻成神社 123 座鳥居與五連木拱錦帶橋，亦是下關頂級河豚與名酒「獺祭」的故鄉。',
+        labelOffset: [-4, 4]
+      },
+
+      // ==================== 四國 (4) ====================
+      {
+        id: 36, nameZh: '德島縣', nameJa: '徳島県', nameEn: 'Tokushima', type: '縣', region: '四國',
+        emoji: '🌀', capital: '德島市', nickname: '阿波舞狂熱・鳴門漩渦',
+        tags: ['鳴門海峽大漩渦', '大步危祖谷藤橋', '德島阿波舞祭'],
+        specialties: '德島豚骨拉麵、鳴門金時地瓜、阿波尾雞、酸橘（酢橘）',
+        desc: '四國東部大門，以鳴門海峽潮汐激盪出的世界最大級自然漩渦、四百年熱情狂歡的夏季「阿波舞」，以及隱身深山溪谷的大步危乘船與刺激搖晃的祖谷葛藤橋聞名。',
+        labelOffset: [4, 2]
+      },
+      {
+        id: 37, nameZh: '香川縣', nameJa: '香川県', nameEn: 'Kagawa', type: '縣', region: '四國',
+        emoji: '🍲', capital: '高松市', nickname: '烏龍麵縣・瀨戶內藝術跳島',
+        tags: ['直島草間彌生南瓜', '金刀比羅宮', '父母之濱天空之鏡'],
+        specialties: '讚岐烏龍麵、骨付鳥（帶骨烤雞腿）、小豆島橄欖與素麵',
+        desc: '日本面積最小卻魅力爆棚的「烏龍麵縣」！不僅能用銅板價品嘗極致 Q 彈的讚岐烏龍麵，更是瀨戶內國際藝術祭跳島門戶，串聯直島、豐島、小豆島橄欖公園與高松栗林公園。',
+        labelOffset: [2, -6]
+      },
+      {
+        id: 38, nameZh: '愛媛縣', nameJa: '愛媛県', nameEn: 'Ehime', type: '縣', region: '四國',
+        emoji: '🍊', capital: '松山市', nickname: '橘子王國・三千年道後古湯',
+        tags: ['道後溫泉本館', '國寶松山城', '下灘海景無人車站'],
+        specialties: '愛媛蜜柑與水龍頭橘子汁、宇和島鯛魚飯、今治毛巾與燒豚玉子飯',
+        desc: '洋溢夏目漱石《少爺》文學氣息的溫暖之鄉，擁有日本最古老三千年歷史的「道後溫泉本館」、宛如電影場景的海濱下灘車站，還有打開水龍頭就能流出鮮甜橘子汁的趣味體驗。',
+        labelOffset: [-6, 4]
+      },
+      {
+        id: 39, nameZh: '高知縣', nameJa: '高知県', nameEn: 'Kochi', type: '縣', region: '四國',
+        emoji: '🐟', capital: '高知市', nickname: '坂本龍馬故鄉・最後清流',
+        tags: ['四萬十川沉下橋', '仁淀藍清流', '桂濱龍馬銅像'],
+        specialties: '稻草炙燒鰹魚半敲燒、高知柚子、皿鉢料理、屋台安兵衛餃子',
+        desc: '幕末風雲英雄坂本龍馬的誕生地，面朝浩瀚太平洋且森林覆蓋率居全日本第一。清澈如藍寶石的仁淀川、四萬十川沉下橋，以及在弘人市場大口品嘗稻草炙燒鰹魚最暢快過癮。',
+        labelOffset: [-2, 6]
+      },
+
+      // ==================== 九州・沖繩 (8) ====================
+      {
+        id: 40, nameZh: '福岡縣', nameJa: '福岡県', nameEn: 'Fukuoka', type: '縣', region: '九州',
+        emoji: '🍜', capital: '福岡市', nickname: '九州第一城・屋台美食天堂',
+        tags: ['太宰府天滿宮', '中洲屋台夜市', '門司港懷舊建築'],
+        specialties: '博多豚骨拉麵、牛腸鍋（もつ鍋）、辛子明太子、甘王草莓',
+        desc: '機場離市中心僅五分鐘車程的九州門戶，是台灣旅人最愛的日本快閃天堂！入夜後中洲河畔熱鬧的屋台攤販、濃郁的博多豚骨拉麵、明太子與復古浪漫的門司港燒咖哩令人回味無窮。',
+        labelOffset: [2, -6]
+      },
+      {
+        id: 41, nameZh: '佐賀縣', nameJa: '佐賀県', nameEn: 'Saga', type: '縣', region: '九州',
+        emoji: '🎈', capital: '佐賀市', nickname: '熱氣球天空・百年陶瓷之鄉',
+        tags: ['佐賀國際熱氣球節', '祐德稻荷神社', '嬉野與武雄溫泉'],
+        specialties: '佐賀牛、呼子透明活花枝、嬉野溫泉湯豆腐、有田燒陶瓷',
+        desc: '悠閒恬靜的九州美肌與陶瓷秘境。每年秋季上百顆彩色熱氣球升空綻放天際，並擁有日本三大美肌湯「嬉野溫泉」、優雅的武雄市圖書館、四百年有田燒工藝與入口即化的頂級佐賀牛。',
+        labelOffset: [-10, -2]
+      },
+      {
+        id: 42, nameZh: '長崎縣', nameJa: '長崎県', nameEn: 'Nagasaki', type: '縣', region: '九州',
+        emoji: '⛪', capital: '長崎市', nickname: '異國港灣・世界新三大夜景',
+        tags: ['稻佐山千萬夜景', '豪斯登堡歐風城', '軍艦島與九十九島'],
+        specialties: '長崎蜂蜜蛋糕（カステラ）、強棒麵、佐世保漢堡、角煮刈包',
+        desc: '江戶鎖國時代日本唯一對外開放的貿易港，造就獨特的和華蘭異國建築與教堂群文化。登上稻佐山俯瞰世界新三大夜景、造訪鬱金香綻放的豪斯登堡與品嘗古法長崎蛋糕最具風情。',
+        labelOffset: [-14, 6]
+      },
+      {
+        id: 43, nameZh: '熊本縣', nameJa: '熊本県', nameEn: 'Kumamoto', type: '縣', region: '九州',
+        emoji: '🐻', capital: '熊本市', nickname: '火之國・熊本熊與阿蘇火山',
+        tags: ['阿蘇火山草千里', '日本三名城熊本城', '黑川溫泉秘境'],
+        specialties: '熊本蒜香拉麵、馬肉刺身、赤牛丼、太平燕、陣太鼓',
+        desc: '以超人氣吉祥物部長「熊本熊」風靡全球的火與水之國！擁有世界最大級破火山口「阿蘇山」遼闊草千里草原、氣勢巍峨的熊本城、水前寺成趣園以及古色古香的黑川溫泉露天名湯。',
+        labelOffset: [0, 4]
+      },
+      {
+        id: 44, nameZh: '大分縣', nameJa: '大分県', nameEn: 'Oita', type: '縣', region: '九州',
+        emoji: '♨️', capital: '大分市', nickname: '日本第一溫泉縣・湯布院晨霧',
+        tags: ['別府地獄溫泉巡禮', '由布院金鱗湖', '九重夢大吊橋'],
+        specialties: '大分唐揚炸雞、雞肉天婦羅（とり天）、豐後牛、地獄蒸布丁',
+        desc: '溫泉湧出量與源泉數雙料穩居全日本第一的「溫泉王國」！既能欣賞別府海地獄湛藍沸泉奇觀，又能在夢幻小鎮由布院漫步童話村與晨霧飄渺的金鱗湖，享受極致療癒的泡湯之旅。',
+        labelOffset: [10, 0]
+      },
+      {
+        id: 45, nameZh: '宮崎縣', nameJa: '宮崎県', nameEn: 'Miyazaki', type: '縣', region: '九州',
+        emoji: '🌴', capital: '宮崎市', nickname: '神話與南國陽光之鄉',
+        tags: ['高千穗峽划船', '青島神社鬼之洗衣板', '日南摩艾石像'],
+        specialties: '宮崎南蠻炸雞、炭烤地雞、頂級太陽之蛋芒果、宮崎牛',
+        desc: '日本天孫降臨神話的誕生舞台，擁有碧綠溪水與真名井瀑布飛瀉的夢幻「高千穗峽」、太平洋椰林海岸的青島神社與鵜戶神宮，全年陽光燦爛，並出產香甜如蜜的太陽之蛋頂級芒果。',
+        labelOffset: [8, 6]
+      },
+      {
+        id: 46, nameZh: '鹿兒島縣', nameJa: '鹿兒島県', nameEn: 'Kagoshima', type: '縣', region: '九州',
+        emoji: '🌋', capital: '鹿兒島市', nickname: '薩摩火山・世界遺產屋久島',
+        tags: ['櫻島活火山', '指宿天然熱砂浴', '屋久島千年繩文杉'],
+        specialties: '鹿兒島黑豬肉涮涮鍋、白熊挫冰、芋燒酎、薩摩揚魚餅',
+        desc: '九州最南端的火山與熱帶離島寶庫！錦江灣中每日吞吐白煙的「櫻島活火山」與仙巖園交相輝映，往南還能體驗世界罕見的指宿海濱天然熱砂浴，並深入宮崎駿靈感聖地屋久島原始苔蘚森林。',
+        labelOffset: [-4, 10]
+      },
+      {
+        id: 47, nameZh: '沖繩縣', nameJa: '沖縄県', nameEn: 'Okinawa', type: '縣', region: '九州',
+        emoji: '🌺', capital: '那霸市', nickname: '琉球碧海・日本最南端樂園',
+        tags: ['美麗海水族館', '國際通與首里城', '宮古島與石垣島玻璃海'],
+        specialties: '沖繩苦瓜炒蛋、阿古豬料理、沖繩麵、海葡萄、紅芋塔、Blue Seal 冰',
+        desc: '由琉球群島一百六十座珊瑚海島組成的南國度假天堂！擁有能仰望巨大鯨鯊悠游的美麗海水族館、獨特的紅瓦風獅爺琉球文化，以及宮古島、石垣島等透明漸層「沖繩藍」浮潛海域。',
+        labelOffset: [0, 0]
+      }
+    ];
+
+    const REGIONS = ['北海道', '東北', '關東', '中部', '近畿', '中國', '四國', '九州'];
+    const REGION_LABELS = {
+      '北海道': '北海道',
+      '東北': '東北',
+      '關東': '關東',
+      '中部': '中部',
+      '近畿': '近畿(關西)',
+      '中國': '中國',
+      '四國': '四國',
+      '九州': '九州・沖繩'
+    };
+    const REGION_CLASS_MAP = {
+      '北海道': 'reg-hokkaido',
+      '東北': 'reg-tohoku',
+      '關東': 'reg-kanto',
+      '中部': 'reg-chubu',
+      '近畿': 'reg-kansai',
+      '中國': 'reg-chugoku',
+      '四國': 'reg-shikoku',
+      '九州': 'reg-kyushu'
+    };
+    const REGION_COLORS = {
+      '北海道': { dot: 'bg-sky-400', bar: 'bg-sky-400', border: 'border-sky-500/30', text: 'text-sky-300', bg: 'bg-sky-500/10' },
+      '東北': { dot: 'bg-teal-400', bar: 'bg-teal-400', border: 'border-teal-500/30', text: 'text-teal-300', bg: 'bg-teal-500/10' },
+      '關東': { dot: 'bg-indigo-400', bar: 'bg-indigo-400', border: 'border-indigo-500/30', text: 'text-indigo-300', bg: 'bg-indigo-500/10' },
+      '中部': { dot: 'bg-emerald-400', bar: 'bg-emerald-500', border: 'border-emerald-500/30', text: 'text-emerald-300', bg: 'bg-emerald-500/10' },
+      '近畿': { dot: 'bg-rose-400', bar: 'bg-rose-500', border: 'border-rose-500/30', text: 'text-rose-300', bg: 'bg-rose-500/10' },
+      '中國': { dot: 'bg-orange-400', bar: 'bg-orange-400', border: 'border-orange-500/30', text: 'text-orange-300', bg: 'bg-orange-500/10' },
+      '四國': { dot: 'bg-yellow-400', bar: 'bg-yellow-400', border: 'border-yellow-500/30', text: 'text-yellow-300', bg: 'bg-yellow-500/10' },
+      '九州': { dot: 'bg-purple-400', bar: 'bg-purple-400', border: 'border-purple-500/30', text: 'text-purple-300', bg: 'bg-purple-500/10' }
+    };
+
+    const byId = new Map();
+    const byJaName = new Map();
+    JAPAN_PREFECTURES.forEach(p => {
+      p.regClass = REGION_CLASS_MAP[p.region];
+      p.jisStr = String(p.id).padStart(2, '0');
+      byId.set(p.id, p);
+      byJaName.set(p.nameJa, p);
+      byJaName.set(p.nameZh, p);
+    });
+
+    // =========================================================================
+    // 2. 狀態管理與 localStorage 持久化
+    // =========================================================================
+    const STORAGE_KEY = 'japan_47_prefectures_checked_v1';
+    let checkedSet = new Set(); // 儲存數字 id (1..47)
+    let focusedId = 13; // 預設聚焦東京都
+    let clickMode = 'check'; // 'check' | 'view'
+    let lightTheme = 'gold'; // 'gold' | 'sakura' | 'region'
+    let showLabels = true;
+    let dimUnmatchedOnMap = true;
+
+    let activeRegionFilter = '全部'; // '全部' | 8大地方
+    let activeStatusFilter = 'all'; // 'all' | 'checked' | 'unchecked'
+    let searchQuery = '';
+
+    // D3 地圖與幾何緩存
+    let svg, gMap, gInset, gPrefs, gLabels, gPulse, zoomBehavior;
+    let pathMain, pathOkinawa;
+    let mapWidth = 880, mapHeight = 650;
+    let currentZoomK = 1;
+    let okinawaBoxRect = { x: 22, y: 22, w: 195, h: 155 };
+    const featureById = new Map();
+    const mainPolyById = new Map();
+
+    function loadSavedState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const arr = JSON.parse(raw);
+          if (Array.isArray(arr)) {
+            arr.forEach(id => {
+              const num = Number(id);
+              if (byId.has(num)) checkedSet.add(num);
+            });
+          }
+        }
+      } catch (e) {
+        console.warn('讀取日本足跡紀錄失敗:', e);
+      }
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(checkedSet)));
+      } catch (e) {
+        console.warn('儲存日本足跡紀錄失敗:', e);
+      }
+    }
+
+    // =========================================================================
+    // 3. Toast 與日本旅人制霸稱號
+    // =========================================================================
+    let toastTimer = null;
+    function showToast(msg) {
+      const box = document.getElementById('toast-box');
+      box.textContent = msg;
+      box.classList.remove('opacity-0', 'translate-y-2');
+      box.classList.add('opacity-100', 'translate-y-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        box.classList.remove('opacity-100', 'translate-y-0');
+        box.classList.add('opacity-0', 'translate-y-2');
+      }, 2200);
+    }
+
+    function getTravelerRank(count) {
+      if (count === 0) return { icon: '🧭', label: '初訪東瀛', cls: 'bg-slate-800 text-slate-300 border-slate-700' };
+      if (count <= 7) return { icon: '🍡', label: '日本初探旅人', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/35' };
+      if (count <= 18) return { icon: '🚅', label: '新幹線漫遊者', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' };
+      if (count <= 32) return { icon: '⛩️', label: '日本通達人', cls: 'bg-orange-500/15 text-orange-300 border-orange-500/35' };
+      if (count <= 46) return { icon: '🔥', label: '全制霸倒數中', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/35' };
+      return { icon: '🏆', label: '日本 47 制霸傳奇', cls: 'bg-amber-500/25 text-amber-200 border-amber-400/60 shadow-[0_0_10px_rgba(251,191,36,0.35)]' };
+    }
+
+    // =========================================================================
+    // 4. 篩選計算與儀表板更新
+    // =========================================================================
+    function getFilteredPrefs() {
+      const q = searchQuery.trim().toLowerCase();
+      return JAPAN_PREFECTURES.filter(p => {
+        if (activeRegionFilter !== '全部' && p.region !== activeRegionFilter) return false;
+        if (activeStatusFilter === 'checked' && !checkedSet.has(p.id)) return false;
+        if (activeStatusFilter === 'unchecked' && checkedSet.has(p.id)) return false;
+        if (q) {
+          const hay = `${p.nameZh} ${p.nameJa} ${p.nameEn} ${p.capital} ${p.region} ${REGION_LABELS[p.region]} ${p.nickname} ${p.specialties} ${p.tags.join(' ')} ${p.desc}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function hasActiveMapFilter() {
+      return activeRegionFilter !== '全部' || searchQuery.trim() !== '';
+    }
+
+    function updateDashboard() {
+      const total = JAPAN_PREFECTURES.length; // 47
+      const count = checkedSet.size;
+      const pct = ((count / total) * 100).toFixed(1);
+
+      document.getElementById('counter-text').textContent = `已點亮：${count} / ${total}`;
+      document.getElementById('counter-percent').textContent = `(${pct}%)`;
+      document.getElementById('progress-bar').style.width = `${pct}%`;
+
+      const rank = getTravelerRank(count);
+      const rankEl = document.getElementById('rank-badge');
+      rankEl.textContent = `${rank.icon} ${rank.label}`;
+      rankEl.className = `inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold border transition-all ${rank.cls}`;
+
+      const filtered = getFilteredPrefs();
+      const lightBtn = document.getElementById('btn-light-filtered');
+      lightBtn.textContent = filtered.length === total
+        ? '⚡ 全選點亮 47 縣'
+        : `⚡ 點亮目前篩選 (${filtered.length})`;
+
+      document.getElementById('btn-clear-map-filter').classList.toggle('hidden', !hasActiveMapFilter());
+
+      // 渲染八大地方迷你進度條
+      const badgesEl = document.getElementById('region-badges');
+      badgesEl.innerHTML = REGIONS.map(reg => {
+        const list = JAPAN_PREFECTURES.filter(p => p.region === reg);
+        const rChecked = list.filter(p => checkedSet.has(p.id)).length;
+        const rPct = list.length > 0 ? ((rChecked / list.length) * 100).toFixed(0) : 0;
+        const st = REGION_COLORS[reg];
+        const isActive = activeRegionFilter === reg;
+        return `
+          <button onclick="setRegionFilter('${reg}')" class="flex flex-col gap-1 px-2.5 py-1.5 rounded-xl ${st.bg} border ${isActive ? 'border-white/70 ring-1 ring-white/30' : st.border} hover:brightness-125 transition-all text-left">
+            <div class="flex items-center justify-between w-full gap-1">
+              <span class="flex items-center gap-1.5 font-medium ${st.text} truncate">
+                <span class="w-2 h-2 rounded-full shrink-0 ${st.dot}"></span>${REGION_LABELS[reg]}
+              </span>
+              <span class="font-bold text-slate-200 tabular-nums shrink-0">${rChecked}/${list.length}</span>
+            </div>
+            <div class="w-full h-1 bg-slate-900/80 rounded-full overflow-hidden">
+              <div class="h-full ${st.bar} rounded-full transition-all duration-300" style="width: ${rPct}%"></div>
+            </div>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function renderLegend() {
+      const legendEl = document.getElementById('map-legend');
+      if (lightTheme === 'gold') {
+        legendEl.innerHTML = `
+          <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-[#fbbf24] inline-block border border-[#fef08a] shadow-[0_0_8px_#fbbf24]"></span>已點亮（璀璨金）</span>
+          <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-[#24344d] inline-block border border-[#475569]"></span>未點亮</span>
+          <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-transparent inline-block border-2 border-cyan-400"></span>目前檢視</span>
+        `;
+      } else if (lightTheme === 'sakura') {
+        legendEl.innerHTML = `
+          <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-[#fb7185] inline-block border border-[#ffe4e6] shadow-[0_0_8px_#fb7185]"></span>已點亮（和風櫻花）</span>
+          <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-[#24344d] inline-block border border-[#475569]"></span>未點亮</span>
+          <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-transparent inline-block border-2 border-cyan-400"></span>目前檢視</span>
+        `;
+      } else {
+        legendEl.innerHTML = `
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-sky-400 inline-block"></span>北海道</span>
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-teal-400 inline-block"></span>東北</span>
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-indigo-400 inline-block"></span>關東</span>
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block"></span>中部</span>
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-rose-500 inline-block"></span>近畿</span>
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-orange-400 inline-block"></span>中國</span>
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-yellow-400 inline-block"></span>四國</span>
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-purple-400 inline-block"></span>九州沖繩</span>
+        `;
+      }
+    }
+
+    function getPathForPref(id, feature) {
+      return id === 47 ? pathOkinawa(feature) : pathMain(feature);
+    }
+
+    function getCentroidForPref(id) {
+      const poly = mainPolyById.get(id) || featureById.get(id);
+      if (!poly) return null;
+      return id === 47 ? pathOkinawa.centroid(poly) : pathMain.centroid(poly);
+    }
+
+    function getBoundsForPref(id) {
+      const poly = mainPolyById.get(id) || featureById.get(id);
+      if (!poly) return null;
+      return id === 47 ? pathOkinawa.bounds(poly) : pathMain.bounds(poly);
+    }
+
+    function updateMapStyles() {
+      if (!gPrefs) return;
+
+      const shouldDim = dimUnmatchedOnMap && hasActiveMapFilter();
+      const matchedSet = shouldDim ? new Set(getFilteredPrefs().map(p => p.id)) : null;
+
+      gPrefs.selectAll('path')
+        .attr('class', d => {
+          const p = d.__pref;
+          if (!p) return 'pref-path unchecked';
+          const isChecked = checkedSet.has(p.id);
+          const isFocused = focusedId === p.id;
+          const isDimmed = matchedSet && !matchedSet.has(p.id);
+          return `pref-path ${p.regClass} ${isChecked ? 'checked' : 'unchecked'} ${isFocused ? 'focused' : ''} ${isDimmed ? 'dimmed' : ''}`;
+        });
+
+      gPrefs.selectAll('path.focused').raise();
+
+      if (gLabels) {
+        gLabels.style('display', showLabels ? null : 'none');
+        gLabels.selectAll('text')
+          .attr('class', d => `pref-label ${checkedSet.has(d.id) ? 'checked' : 'unchecked'}`)
+          .style('opacity', d => (matchedSet && !matchedSet.has(d.id)) ? 0.16 : 0.95);
+      }
+
+      // 同步更新沖繩插圖框發光邊框提示
+      if (gInset) {
+        const okiChecked = checkedSet.has(47);
+        const okiFocused = focusedId === 47;
+        gInset.select('rect.okinawa-box')
+          .style('stroke', okiFocused ? '#22d3ee' : (okiChecked ? (lightTheme === 'sakura' ? '#fb7185' : '#fbbf24') : 'rgba(148, 163, 184, 0.42)'))
+          .style('stroke-width', okiFocused ? '2' : '1.2');
+      }
+    }
+
+    function triggerPulseForPref(id) {
+      if (!gPulse) return;
+      const center = getCentroidForPref(id);
+      if (!center || isNaN(center[0]) || isNaN(center[1])) return;
+
+      gPulse.selectAll('*').remove();
+      const baseR = 9 / Math.pow(currentZoomK, 0.65);
+
+      gPulse.append('circle')
+        .attr('cx', center[0])
+        .attr('cy', center[1])
+        .attr('r', baseR)
+        .attr('fill', 'none')
+        .attr('stroke', '#22d3ee')
+        .attr('stroke-width', 2.2 / Math.pow(currentZoomK, 0.65))
+        .attr('class', 'pulse-circle');
+    }
+
+    // =========================================================================
+    // 5. 渲染右側選取都道府縣特色簡介卡片
+    // =========================================================================
+    function renderDetailCard() {
+      const card = document.getElementById('detail-card');
+      const p = byId.get(focusedId) || JAPAN_PREFECTURES[12];
+      const isChecked = checkedSet.has(p.id);
+      const st = REGION_COLORS[p.region];
+
+      const siblingPrefs = JAPAN_PREFECTURES.filter(x => x.region === p.region);
+      const siblingChecked = siblingPrefs.filter(x => checkedSet.has(x.id)).length;
+
+      card.innerHTML = `
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-12 h-12 rounded-2xl bg-slate-900/90 border border-slate-700/80 flex items-center justify-center text-2xl shrink-0 shadow-inner">${p.emoji}</div>
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <h2 class="text-base sm:text-lg font-bold text-white truncate">${p.nameZh}</h2>
+                <span class="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-800 text-cyan-300 border border-slate-700">${p.nickname}</span>
+              </div>
+              <p class="text-xs text-slate-400 truncate mt-0.5">JP-${p.jisStr} · ${p.nameJa} · ${p.nameEn}</p>
+            </div>
+          </div>
+          <button onclick="flyToPref(${p.id})" class="shrink-0 px-2.5 py-1.5 rounded-xl text-xs font-medium bg-slate-800/90 hover:bg-slate-700 text-cyan-300 border border-slate-700 transition-all flex items-center gap-1" title="將地圖平滑縮放定位至此都道府縣">
+            <span>📍</span> 定位
+          </button>
+        </div>
+
+        <!-- 所屬地方、行政中心與地方進度 -->
+        <div class="flex flex-wrap items-center gap-1.5 text-xs">
+          <button onclick="setRegionFilter('${p.region}')" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg ${st.bg} ${st.text} border ${st.border} font-medium hover:brightness-125 transition-all" title="篩選此地方所有都道府縣">
+            <span class="w-1.5 h-1.5 rounded-full ${st.dot}"></span>${REGION_LABELS[p.region]} (${siblingChecked}/${siblingPrefs.length})
+          </button>
+          <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800/80 text-slate-300 border border-slate-700/70">
+            🏛️ 首府：${p.capital}
+          </span>
+          <span class="inline-flex items-center px-2 py-1 rounded-lg bg-slate-800/80 text-amber-300 border border-slate-700/70 font-medium">
+            ${p.type}
+          </span>
+        </div>
+
+        <!-- 代表景點標籤 -->
+        <div class="flex flex-wrap gap-1.5">
+          ${p.tags.map(t => `<span class="px-2 py-0.5 rounded-full text-[11px] bg-slate-900/90 text-slate-300 border border-slate-700/80">#${t}</span>`).join('')}
+        </div>
+
+        <!-- 特色簡介與必吃名物 -->
+        <div class="bg-slate-900/60 border border-slate-800/90 rounded-xl p-3 space-y-2">
+          <p class="text-xs sm:text-[13px] leading-relaxed text-slate-200">${p.desc}</p>
+          <div class="pt-2 border-t border-slate-800/90 flex items-start gap-1.5 text-xs">
+            <span class="text-amber-400 shrink-0 font-semibold">🍱 必吃名物：</span>
+            <span class="text-slate-300">${p.specialties}</span>
+          </div>
+        </div>
+
+        <!-- 一鍵點亮 / 取消按鈕 -->
+        <button onclick="toggleCheck(${p.id}, true)" class="w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2 shadow-lg ${
+          isChecked
+            ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-400/50'
+            : 'bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 hover:brightness-110 text-slate-950'
+        }">
+          ${isChecked ? '✨ 已在地圖點亮（點擊取消點亮）' : '✨ 在地圖上點亮此都道府縣'}
+        </button>
+      `;
+    }
+
+    // =========================================================================
+    // 6. 渲染右側 47 名錄與篩選標籤
+    // =========================================================================
+    function renderFilterTabs() {
+      const tabs = ['全部', ...REGIONS];
+      const container = document.getElementById('filter-tabs');
+      container.innerHTML = tabs.map(tab => {
+        const active = activeRegionFilter === tab;
+        const label = tab === '全部' ? '全部 47' : REGION_LABELS[tab];
+        return `
+          <button onclick="setRegionFilter('${tab}')" class="px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all border ${
+            active
+              ? 'bg-amber-500/20 text-amber-200 border-amber-400/50'
+              : 'bg-slate-800/70 text-slate-400 border-slate-700/60 hover:text-slate-200'
+          }">${label}</button>
+        `;
+      }).join('');
+    }
+
+    function setRegionFilter(tab) {
+      activeRegionFilter = (activeRegionFilter === tab && tab !== '全部') ? '全部' : tab;
+      updateDashboard();
+      renderFilterTabs();
+      updateMapStyles();
+      renderPrefList();
+    }
+
+    function renderPrefList() {
+      const filtered = getFilteredPrefs();
+      document.getElementById('list-count-badge').textContent = `顯示 ${filtered.length} 縣`;
+      const listEl = document.getElementById('pref-list');
+
+      if (filtered.length === 0) {
+        listEl.innerHTML = `<div class="text-center py-8 text-xs text-slate-500">找不到符合條件的日本都道府縣</div>`;
+        return;
+      }
+
+      listEl.innerHTML = filtered.map(p => {
+        const isChecked = checkedSet.has(p.id);
+        const isFocused = focusedId === p.id;
+        return `
+          <div onclick="selectFromList(${p.id})" class="group flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl cursor-pointer transition-all border ${
+            isFocused
+              ? 'bg-cyan-500/15 border-cyan-400/60'
+              : isChecked
+                ? 'bg-amber-500/10 border-amber-500/30 hover:bg-amber-500/15'
+                : 'bg-slate-900/55 border-slate-800/80 hover:bg-slate-800/80'
+          }">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <button onclick="event.stopPropagation(); toggleCheck(${p.id}, false)" class="w-5 h-5 rounded-md flex items-center justify-center shrink-0 border transition-all ${
+                isChecked
+                  ? 'bg-amber-400 border-amber-300 text-slate-950 font-bold text-xs shadow-[0_0_8px_rgba(251,191,36,0.6)]'
+                  : 'bg-slate-900 border-slate-600 text-transparent hover:border-amber-400'
+              }" title="即時同步點亮或熄滅地圖上的此都道府縣">✓</button>
+              <span class="text-lg leading-none shrink-0">${p.emoji}</span>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-xs font-semibold text-slate-100 truncate">${p.nameZh}</span>
+                  <span class="text-[10px] text-slate-500 font-mono">${p.jisStr}</span>
+                </div>
+                <div class="text-[10px] text-slate-400 truncate">${p.nickname}</div>
+              </div>
+            </div>
+            <span class="text-[10px] ${isChecked ? 'text-amber-300 font-medium' : 'text-slate-500'} group-hover:text-cyan-300 shrink-0 transition-colors">${p.region}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // =========================================================================
+    // 7. 互動操作函式（點擊同步點亮、平滑縮放定位）
+    // =========================================================================
+    function toggleCheck(id, showMsg = false) {
+      const p = byId.get(id);
+      if (!p) return;
+      if (checkedSet.has(id)) {
+        checkedSet.delete(id);
+        if (showMsg) showToast(`已取消點亮：${p.emoji} ${p.nameZh}`);
+      } else {
+        checkedSet.add(id);
+        triggerPulseForPref(id);
+        if (checkedSet.size === JAPAN_PREFECTURES.length) {
+          showToast('🏆 太神啦！恭喜達成全日本 47 都道府縣全制霸！');
+        } else if (showMsg) {
+          showToast(`✨ 已點亮：${p.emoji} ${p.nameZh} (${checkedSet.size}/47)`);
+        }
+      }
+      saveState();
+      updateDashboard();
+      updateMapStyles();
+      renderDetailCard();
+      renderPrefList();
+    }
+
+    function selectPref(id, fromMapClick = false) {
+      if (!byId.has(id)) return;
+      focusedId = id;
+      if (fromMapClick && clickMode === 'check') {
+        toggleCheck(id, false);
+      } else {
+        updateMapStyles();
+        renderDetailCard();
+        renderPrefList();
+      }
+    }
+
+    function selectFromList(id) {
+      focusedId = id;
+      updateMapStyles();
+      renderDetailCard();
+      renderPrefList();
+      flyToPref(id);
+    }
+
+    function flyToPref(id) {
+      if (!svg || !zoomBehavior) return;
+      const bounds = getBoundsForPref(id);
+      if (!bounds) return;
+
+      const dx = Math.max(14, bounds[1][0] - bounds[0][0]);
+      const dy = Math.max(14, bounds[1][1] - bounds[0][1]);
+      const cx = (bounds[0][0] + bounds[1][0]) / 2;
+      const cy = (bounds[0][1] + bounds[1][1]) / 2;
+
+      const scale = id === 47
+        ? 2.4
+        : Math.max(2.0, Math.min(6.5, 0.38 / Math.max(dx / mapWidth, dy / mapHeight)));
+      const tx = mapWidth / 2 - scale * cx;
+      const ty = mapHeight / 2 - scale * cy;
+
+      svg.transition()
+        .duration(680)
+        .call(zoomBehavior.transform, d3.zoomIdentity.translate(tx, ty).scale(scale))
+        .on('end', () => triggerPulseForPref(id));
+    }
+
+    // =========================================================================
+    // 8. 幾何處理工具（過濾遠洋離群小島、匹配 JIS 47 代碼）
+    // =========================================================================
+    function matchPrefFeature(feature) {
+      if (!feature || !feature.properties) return null;
+      const props = feature.properties;
+      const numId = Number(props.id || props.ID || props.jis || feature.id);
+      if (numId && byId.has(numId)) return byId.get(numId);
+
+      const ja = String(props.nam_ja || props.name_ja || props.N03_001 || '').trim();
+      if (ja && byJaName.has(ja)) return byJaName.get(ja);
+
+      return null;
+    }
+
+    // 過濾掉離本島過遠的太平洋小島（例如東京都小笠原群島），避免把主地圖比例拉歪，同時保留完整本土與主要離島
+    function filterMainlandGeometry(feature) {
+      if (!feature || !feature.geometry) return feature;
+      if (feature.geometry.type !== 'MultiPolygon') return feature;
+
+      const kept = feature.geometry.coordinates.filter(poly => {
+        const ring = poly[0];
+        if (!ring || ring.length === 0) return false;
+        let lonSum = 0, latSum = 0;
+        for (const pt of ring) {
+          lonSum += pt[0];
+          latSum += pt[1];
+        }
+        const avgLon = lonSum / ring.length;
+        const avgLat = latSum / ring.length;
+        // 本州、北海道、四國、九州與鄰近主要島嶼皆落於北緯 29.5° 以上、東經 128°～146.5° 之間
+        return avgLat >= 29.5 && avgLon >= 128.0 && avgLon <= 146.5;
+      });
+
+      if (kept.length === 0) return feature;
+      return {
+        ...feature,
+        geometry: {
+          type: 'MultiPolygon',
+          coordinates: kept
+        }
+      };
+    }
+
+    // 找出 MultiPolygon 中面積最大的主島用於標籤文字與波紋定位
+    function getMainPolygonFeature(feature, pathGenerator) {
+      if (!feature || !feature.geometry) return feature;
+      if (feature.geometry.type !== 'MultiPolygon') return feature;
+      let best = null;
+      let maxArea = -1;
+      for (const coords of feature.geometry.coordinates) {
+        const candidate = {
+          type: 'Feature',
+          properties: feature.properties,
+          geometry: { type: 'Polygon', coordinates: coords }
+        };
+        const area = Math.abs(pathGenerator.area(candidate));
+        if (area > maxArea) {
+          maxArea = area;
+          best = candidate;
+        }
+      }
+      return best || feature;
+    }
+
+    // =========================================================================
+    // 9. 初始化日本 47 都道府縣 D3 向量地圖（含沖繩專屬插圖框）
+    // =========================================================================
+    async function initMap() {
+      const container = document.getElementById('map-container');
+      mapWidth = container.clientWidth || 880;
+      mapHeight = container.clientHeight || 650;
+
+      svg = d3.select('#japan-map')
+        .attr('viewBox', `0 0 ${mapWidth} ${mapHeight}`)
+        .attr('preserveAspectRatio', 'xMidYMid meet');
+
+      gMap = svg.append('g');
+      gInset = gMap.append('g').attr('class', 'inset-layer');
+      gPrefs = gMap.append('g').attr('class', 'prefs-layer');
+      gLabels = gMap.append('g').attr('class', 'labels-layer');
+      gPulse = gMap.append('g').attr('class', 'pulse-layer');
+
+      zoomBehavior = d3.zoom()
+        .scaleExtent([1, 14])
+        .on('zoom', (event) => {
+          currentZoomK = event.transform.k;
+          gMap.attr('transform', event.transform);
+          gLabels.selectAll('text')
+            .attr('font-size', `${Math.max(5.5, 9.8 / Math.pow(currentZoomK, 0.62))}px`)
+            .style('stroke-width', `${2.6 / Math.pow(currentZoomK, 0.62)}px`);
+        });
+
+      svg.call(zoomBehavior);
+
+      // 優先載入輕量 TopoJSON，並配置多組穩定 CDN 與 GeoJSON 備援
+      const sources = [
+        { url: 'https://cdn.jsdelivr.net/gh/dataofjapan/land@master/japan.topojson', isTopo: true },
+        { url: 'https://raw.githubusercontent.com/dataofjapan/land/master/japan.topojson', isTopo: true },
+        { url: 'https://cdn.jsdelivr.net/gh/dataofjapan/land@master/japan.geojson', isTopo: false },
+        { url: 'https://raw.githubusercontent.com/dataofjapan/land/master/japan.geojson', isTopo: false }
+      ];
+
+      let rawGeo = null;
+      for (const src of sources) {
+        try {
+          const res = await fetch(src.url);
+          if (!res.ok) continue;
+          const data = await res.json();
+          if (src.isTopo && data.objects) {
+            const objKey = data.objects.japan ? 'japan' : Object.keys(data.objects)[0];
+            rawGeo = topojson.feature(data, data.objects[objKey]);
+          } else if (data.type === 'FeatureCollection') {
+            rawGeo = data;
+          }
+          if (rawGeo && rawGeo.features && rawGeo.features.length > 0) break;
+        } catch (err) {
+          console.warn('嘗試載入日本圖資來源失敗:', src.url);
+        }
+      }
+
+      if (!rawGeo || !rawGeo.features) {
+        document.getElementById('map-loading').innerHTML = `
+          <p class="text-rose-400 font-semibold text-sm">日本 47 都道府縣地圖資料載入失敗，請檢查網路連線後重新整理。</p>
+        `;
+        return;
+      }
+
+      // 分離「沖繩縣 (47)」與「本州/北海道/四國/九州 (1..46)」
+      const processedFeatures = [];
+      const mainlandFitFeatures = [];
+      let okinawaFeature = null;
+
+      for (const feat of rawGeo.features) {
+        const pref = matchPrefFeature(feat);
+        if (!pref) continue;
+        if (pref.id === 47) {
+          feat.__pref = pref;
+          okinawaFeature = feat;
+          processedFeatures.push(feat);
+        } else {
+          const cleaned = filterMainlandGeometry(feat);
+          cleaned.__pref = pref;
+          mainlandFitFeatures.push(cleaned);
+          processedFeatures.push(cleaned);
+        }
+      }
+
+      // 1) 主群島投影：自動填滿畫布，右側與底部留白平衡，左上留出沖繩插圖空間
+      const projMain = d3.geoMercator().fitExtent(
+        [[mapWidth * 0.08, 22], [mapWidth - 26, mapHeight - 24]],
+        { type: 'FeatureCollection', features: mainlandFitFeatures }
+      );
+      pathMain = d3.geoPath().projection(projMain);
+
+      // 2) 沖繩專屬插圖框座標與獨立投影
+      const boxW = Math.min(205, Math.max(135, mapWidth * 0.23));
+      const boxH = Math.min(155, Math.max(115, mapHeight * 0.24));
+      okinawaBoxRect = { x: 18, y: 20, w: boxW, h: boxH };
+
+      if (okinawaFeature) {
+        const projOki = d3.geoMercator().fitExtent(
+          [[okinawaBoxRect.x + 12, okinawaBoxRect.y + 26], [okinawaBoxRect.x + okinawaBoxRect.w - 12, okinawaBoxRect.y + okinawaBoxRect.h - 14]],
+          okinawaFeature
+        );
+        pathOkinawa = d3.geoPath().projection(projOki);
+      } else {
+        pathOkinawa = pathMain;
+      }
+
+      const tooltip = document.getElementById('map-tooltip');
+
+      // 繪製沖繩獨立插圖框（整個框皆可點擊觸發沖繩，解決島嶼細小難點的問題）
+      if (okinawaFeature) {
+        const okiPref = byId.get(47);
+        gInset.append('rect')
+          .attr('class', 'okinawa-box')
+          .attr('x', okinawaBoxRect.x)
+          .attr('y', okinawaBoxRect.y)
+          .attr('width', okinawaBoxRect.w)
+          .attr('height', okinawaBoxRect.h)
+          .attr('rx', 12)
+          .on('mousemove', (event) => showTooltip(event, okiPref))
+          .on('mouseleave', () => { tooltip.style.opacity = '0'; })
+          .on('click', () => selectPref(47, true));
+
+        gInset.append('text')
+          .attr('x', okinawaBoxRect.x + 10)
+          .attr('y', okinawaBoxRect.y + 16)
+          .attr('fill', '#94a3b8')
+          .attr('font-size', '10px')
+          .attr('font-weight', '600')
+          .style('pointer-events', 'none')
+          .text('🌺 沖繩縣（琉球群島插圖）');
+      }
+
+      // 緩存主島多邊形
+      processedFeatures.forEach(f => {
+        const p = f.__pref;
+        featureById.set(p.id, f);
+        const pg = p.id === 47 ? pathOkinawa : pathMain;
+        mainPolyById.set(p.id, getMainPolygonFeature(f, pg));
+      });
+
+      // 繪製 47 都道府縣多邊形
+      gPrefs.selectAll('path')
+        .data(processedFeatures)
+        .enter()
+        .append('path')
+        .attr('class', 'pref-path unchecked')
+        .attr('d', d => getPathForPref(d.__pref.id, d))
+        .on('mousemove', (event, d) => {
+          showTooltip(event, d.__pref);
+        })
+        .on('mouseleave', () => {
+          tooltip.style.opacity = '0';
+        })
+        .on('click', (event, d) => {
+          if (d.__pref) {
+            selectPref(d.__pref.id, true);
+          }
+        });
+
+      // 繪製都道府縣簡稱文字標籤（例如：東京、京都、北海道、沖繩）
+      const labelData = JAPAN_PREFECTURES
+        .filter(p => mainPolyById.has(p.id))
+        .map(p => {
+          const center = getCentroidForPref(p.id);
+          const [ox, oy] = p.labelOffset || [0, 0];
+          const shortName = p.id === 1 ? '北海道' : p.nameZh.replace(/[都府縣]$/, '');
+          return {
+            id: p.id,
+            label: shortName,
+            x: p.id === 47 ? (okinawaBoxRect.x + okinawaBoxRect.w - 28) : (center[0] + ox),
+            y: p.id === 47 ? (okinawaBoxRect.y + okinawaBoxRect.h - 14) : (center[1] + oy)
+          };
+        })
+        .filter(d => !isNaN(d.x) && !isNaN(d.y));
+
+      gLabels.selectAll('text')
+        .data(labelData)
+        .enter()
+        .append('text')
+        .attr('class', 'pref-label unchecked')
+        .attr('x', d => d.x)
+        .attr('y', d => d.y)
+        .attr('font-size', '9.8px')
+        .style('stroke-width', '2.6px')
+        .text(d => d.label);
+
+      updateMapStyles();
+      document.getElementById('map-loading').classList.add('hidden');
+    }
+
+    function showTooltip(event, p) {
+      const tooltip = document.getElementById('map-tooltip');
+      if (!p) return;
+      const isChecked = checkedSet.has(p.id);
+      tooltip.innerHTML = `
+        <div class="flex items-center gap-2">
+          <span class="text-lg leading-none">${p.emoji}</span>
+          <div>
+            <div class="font-bold text-white flex items-center gap-1.5">
+              ${p.nameZh}
+              <span class="text-[10px] font-semibold text-cyan-300 bg-slate-800 px-1.5 py-0.2 rounded">${p.region}</span>
+            </div>
+            <div class="text-[11px] mt-0.5 ${isChecked ? 'text-amber-300 font-semibold' : 'text-slate-400'}">
+              ${isChecked ? '✨ 已點亮' : '○ 未點亮'} · ${p.nickname}
+            </div>
+          </div>
+        </div>
+      `;
+
+      const x = Math.min(event.clientX + 14, window.innerWidth - 260);
+      const y = Math.min(event.clientY + 14, window.innerHeight - 90);
+      tooltip.style.left = `${x}px`;
+      tooltip.style.top = `${y}px`;
+      tooltip.style.opacity = '1';
+    }
+
+    // =========================================================================
+    // 10. 綁定所有 UI 控制事件
+    // =========================================================================
+    function bindEvents() {
+      // 三種配色切換
+      const mapSection = document.getElementById('map-section');
+      document.querySelectorAll('.theme-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          lightTheme = btn.dataset.theme;
+          mapSection.classList.remove('theme-gold', 'theme-sakura', 'theme-region');
+          mapSection.classList.add(`theme-${lightTheme}`);
+
+          document.querySelectorAll('.theme-btn').forEach(b => {
+            const active = b.dataset.theme === lightTheme;
+            b.className = `theme-btn px-2.5 py-1.5 rounded-lg font-medium transition-all border ${
+              active
+                ? (lightTheme === 'sakura'
+                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                    : 'bg-amber-500/20 text-amber-300 border-amber-500/40')
+                : 'text-slate-400 hover:text-slate-200 border-transparent'
+            }`;
+          });
+          renderLegend();
+          updateMapStyles();
+          const names = { gold: '璀璨金', sakura: '和風櫻花紅', region: '八大地方霓虹' };
+          showToast(`已切換為「${names[lightTheme]}」配色模式`);
+        });
+      });
+
+      // 點擊模式切換
+      const btnCheckMode = document.getElementById('mode-toggle-check');
+      const btnViewMode = document.getElementById('mode-toggle-view');
+
+      btnCheckMode.addEventListener('click', () => {
+        clickMode = 'check';
+        btnCheckMode.className = 'px-2.5 py-1.5 rounded-lg font-medium transition-all bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+        btnViewMode.className = 'px-2.5 py-1.5 rounded-lg font-medium transition-all text-slate-400 hover:text-slate-200 border border-transparent';
+        showToast('已切換為「點擊即點亮」模式');
+      });
+
+      btnViewMode.addEventListener('click', () => {
+        clickMode = 'view';
+        btnViewMode.className = 'px-2.5 py-1.5 rounded-lg font-medium transition-all bg-cyan-500/20 text-cyan-300 border border-cyan-500/40';
+        btnCheckMode.className = 'px-2.5 py-1.5 rounded-lg font-medium transition-all text-slate-400 hover:text-slate-200 border border-transparent';
+        showToast('已切換為「僅檢視簡介」模式');
+      });
+
+      // 隨機抽一縣
+      document.getElementById('btn-random').addEventListener('click', () => {
+        const pool = getFilteredPrefs();
+        const source = pool.length > 0 ? pool : JAPAN_PREFECTURES;
+        const picked = source[Math.floor(Math.random() * source.length)];
+        selectFromList(picked.id);
+        showToast(`🎲 隨機抽中：${picked.emoji} ${picked.nameZh}（${picked.nickname}）`);
+      });
+
+      // 一鍵點亮篩選結果
+      document.getElementById('btn-light-filtered').addEventListener('click', () => {
+        const targets = getFilteredPrefs();
+        if (targets.length === 0) {
+          showToast('目前篩選範圍內沒有可點亮的都道府縣');
+          return;
+        }
+        targets.forEach(p => checkedSet.add(p.id));
+        saveState();
+        updateDashboard();
+        updateMapStyles();
+        renderDetailCard();
+        renderPrefList();
+        showToast(`✨ 已一鍵點亮 ${targets.length} 個日本都道府縣！`);
+      });
+
+      // 清除全部（自訂確認彈窗）
+      const clearModal = document.getElementById('clear-modal');
+      document.getElementById('btn-clear-all').addEventListener('click', () => {
+        if (checkedSet.size === 0) {
+          showToast('目前沒有已點亮的都道府縣');
+          return;
+        }
+        clearModal.classList.remove('hidden');
+        clearModal.classList.add('flex');
+      });
+      document.getElementById('modal-cancel').addEventListener('click', () => {
+        clearModal.classList.add('hidden');
+        clearModal.classList.remove('flex');
+      });
+      document.getElementById('modal-confirm').addEventListener('click', () => {
+        checkedSet.clear();
+        saveState();
+        updateDashboard();
+        updateMapStyles();
+        renderDetailCard();
+        renderPrefList();
+        clearModal.classList.add('hidden');
+        clearModal.classList.remove('flex');
+        showToast('已清除全部日本足跡紀錄');
+      });
+
+      // 解除篩選高亮按鈕
+      document.getElementById('btn-clear-map-filter').addEventListener('click', () => {
+        activeRegionFilter = '全部';
+        searchQuery = '';
+        document.getElementById('search-input').value = '';
+        document.getElementById('search-clear').classList.add('hidden');
+        updateDashboard();
+        renderFilterTabs();
+        updateMapStyles();
+        renderPrefList();
+        svg.transition().duration(450).call(zoomBehavior.transform, d3.zoomIdentity);
+        showToast('已重設所有地方與關鍵字篩選');
+      });
+
+      // 地圖聚焦篩選核取方塊
+      document.getElementById('chk-dim-unmatched').addEventListener('change', (e) => {
+        dimUnmatchedOnMap = e.target.checked;
+        updateMapStyles();
+      });
+
+      // 地圖縮放與地名標籤切換
+      document.getElementById('zoom-in').addEventListener('click', () => {
+        svg.transition().duration(300).call(zoomBehavior.scaleBy, 1.55);
+      });
+      document.getElementById('zoom-out').addEventListener('click', () => {
+        svg.transition().duration(300).call(zoomBehavior.scaleBy, 0.65);
+      });
+      document.getElementById('zoom-reset').addEventListener('click', () => {
+        svg.transition().duration(450).call(zoomBehavior.transform, d3.zoomIdentity);
+      });
+
+      const toggleLabelsBtn = document.getElementById('toggle-labels');
+      toggleLabelsBtn.addEventListener('click', () => {
+        showLabels = !showLabels;
+        toggleLabelsBtn.className = showLabels
+          ? 'w-10 h-10 rounded-xl glass-panel bg-amber-500/20 border-amber-400/40 text-amber-200 text-xs font-semibold flex items-center justify-center shadow-lg transition-all'
+          : 'w-10 h-10 rounded-xl glass-panel hover:bg-slate-800/90 text-slate-400 text-xs font-semibold flex items-center justify-center shadow-lg transition-all';
+        updateMapStyles();
+        showToast(showLabels ? '已開啟都道府縣地名顯示' : '已隱藏都道府縣地名顯示');
+      });
+
+      // 搜尋輸入框
+      const searchInput = document.getElementById('search-input');
+      const searchClear = document.getElementById('search-clear');
+      searchInput.addEventListener('input', (e) => {
+        searchQuery = e.target.value;
+        searchClear.classList.toggle('hidden', !searchQuery);
+        updateDashboard();
+        updateMapStyles();
+        renderPrefList();
+      });
+      searchClear.addEventListener('click', () => {
+        searchQuery = '';
+        searchInput.value = '';
+        searchClear.classList.add('hidden');
+        updateDashboard();
+        updateMapStyles();
+        renderPrefList();
+      });
+
+      // 點亮狀態篩選
+      document.querySelectorAll('.status-filter-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          activeStatusFilter = btn.dataset.status;
+          document.querySelectorAll('.status-filter-btn').forEach(b => {
+            const active = b.dataset.status === activeStatusFilter;
+            b.className = `status-filter-btn px-2 py-0.5 rounded-lg border font-medium transition-all ${
+              active
+                ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                : 'bg-slate-800/80 text-slate-400 border-slate-700/60 hover:text-slate-200'
+            }`;
+          });
+          updateDashboard();
+          renderPrefList();
+        });
+      });
+    }
+
+    // 啟動應用程式
+    window.addEventListener('DOMContentLoaded', () => {
+      loadSavedState();
+      bindEvents();
+      renderLegend();
+      updateDashboard();
+      renderFilterTabs();
+      renderDetailCard();
+      renderPrefList();
+      initMap();
+    });
+  </script>
+</body>
+</html>
