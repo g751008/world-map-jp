@@ -1,48 +1,15 @@
-幫我看看「日本 47 都道府縣互動點亮地圖模擬器」，把以下四個待修正問題一次修好，幫我重新產出一份完整的修正版程式碼。:
-==========================================
-上架前可以順手修的 3 個小細節
-這份程式碼的架構很乾淨、資料 47 縣也都完整對應，若打算像世界地圖一樣放到 GitHub Pages 分享，修完下面這三處會更順手：
-1. 手機版頂部導覽列會佔滿螢幕（最關鍵）： 目前頂部 header 套用了 sticky top-0，但裡面放了標題、稱號進度條、三色模式、點擊模式、三顆按鈕，再加上「八大地方」八格迷你進度條。電腦版很壯觀，但用手機直立點開時，頂部會黏死蓋住絕大部分畫面。只要把 sticky top-0 改成 lg:sticky lg:top-0，就能電腦版固定、手機版順暢捲動。
-2. 手機觸控的浮動提示框： map-tooltip 只靠滑鼠移出（mouseleave）隱藏，手機點完縣市後提示框容易停留在畫面上擋住地圖。幫它加上 hidden md:block（手機直接看下方完整的簡介與名物卡片），操作會乾淨很多。
-3. 一個小筆誤＋分享預覽卡片： 第 46 號鹿兒島的日文名 nameJa 誤寫成繁體的 鹿兒島県（日文正式寫法是 鹿児島県；因程式優先用編號 46 比對，不影響地圖點擊，改掉畫面會更講究）。如果準備傳到 LINE，也建議在 head 補上 og:title 與 og:description 標籤，分享時才會出現漂亮的卡片標題。
-================================================
-待修正問題:
-
-確認存在的 3 個問題
-手機版頂部導覽列會遮擋畫面（確實存在）
-
-原始碼位置：<header class="glass-panel sticky top-0 z-30 ...">
-
-影響：頂部區塊內含標題、旅人稱號進度條、三色與點擊模式切換、三顆工具按鈕與八大地方進度條，手機直立瀏覽時會鎖死並佔掉大半畫面。
-
-建議修法：將 sticky top-0 改為 lg:sticky lg:top-0。
-
-觸控裝置浮動提示框容易停留不消失（確實存在）
-
-原始碼位置：<div id="map-tooltip" class="fixed z-50 opacity-0 ...">，且 JS 只在 mouseleave 隱藏。
-
-建議修法：除了幫 #map-tooltip 加上 hidden md:block（或 hidden lg:block），建議比照世界版補上觸控裝置媒體查詢，連橫向平板也能一併涵蓋，並在縮放開始與點擊地圖空白處時強制隱藏：
-
-CSS
-@media (hover: none), (pointer: coarse) {
-  #map-tooltip { display: none !important; }
-}
-鹿兒島日文名筆誤 ＋ 缺少分享預覽標籤（確實存在）
-
-原始碼位置：第 46 筆資料寫成 nameJa: '鹿兒島県'，應修正為日文漢字 鹿児島県（已逐一核對全部 47 筆，其餘 46 筆的日文漢字皆正確，包含 埼玉県、千葉県、静岡県、愛知県、広島県、徳島県、沖縄県 等）。雖然不影響地圖點擊，但修正後若使用者在搜尋框輸入日文「鹿児島」也能順利搜尋到。
-
-Open Graph 標籤：<head> 目前只有 <title>，尚未設定 og:title、og:description、og:type；若要放到 GitHub Pages 並分享到 LINE，補上這些標籤（有截圖的話可再加 og:image）會漂亮很多。
-
-順手檢查出的 1 個額外手機版小細節
-沖繩插圖框標題在極窄手機螢幕可能略超出框線：initMap() 在窄螢幕下會將沖繩虛線框寬度縮至最小 135px（Math.max(135, mapWidth * 0.23)），但裡面的文字 🌺 沖繩縣（琉球群島插圖） 以 10px 繪製加上左邊距 10px 後寬度約 140px，在 360px～390px 寬的手機上右端可能會稍微壓到或超出虛線框。把字樣精簡為 🌺 沖繩縣（琉球群島） 或稍微調小窄螢幕字級就能避免。
-================================================
-
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>日本 47 都道府縣互動點亮地圖模擬器</title>
+  <meta name="description" content="涵蓋 1 都・1 道・2 府・43 縣與沖繩插圖，支援璀璨金、和風櫻花與八大地方霓虹配色，記錄你的日本 47 都道府縣旅人制霸足跡與必吃名物！" />
+  <!-- Open Graph / LINE 分享預覽卡片 -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="日本 47 都道府縣互動點亮地圖模擬器 🌸" />
+  <meta property="og:description" content="點選地圖即時發光點亮你的日本足跡！收錄 47 都道府縣代表景點、必吃名物與八大地方制霸進度條，快來解鎖你的日本旅人稱號。" />
+  <meta property="og:locale" content="zh_TW" />
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- Google Fonts: Noto Sans TC & Inter -->
@@ -244,12 +211,19 @@ Open Graph 標籤：<head> 目前只有 <title>，尚未設定 og:title、og:des
       pointer-events: none;
       transition: opacity 0.12s ease;
     }
+
+    /* 觸控裝置停用懸停提示框，避免點擊後殘留遮擋地圖 */
+    @media (hover: none), (pointer: coarse) {
+      #map-tooltip {
+        display: none !important;
+      }
+    }
   </style>
 </head>
 <body class="min-h-screen flex flex-col selection:bg-rose-500/30 selection:text-rose-200">
 
-  <!-- 頂部儀表板與進度控制列 -->
-  <header class="glass-panel sticky top-0 z-30 border-b border-slate-800/80 px-3 sm:px-5 py-3">
+  <!-- 頂部儀表板與進度控制列（僅桌機寬螢幕固定，手機版順暢捲動） -->
+  <header class="glass-panel lg:sticky lg:top-0 z-30 border-b border-slate-800/80 px-3 sm:px-5 py-3">
     <div class="max-w-[1720px] mx-auto flex flex-col gap-3">
       <!-- 第一列：標題、47 都道府縣總進度、三色切換與工具鈕 -->
       <div class="flex flex-wrap items-center justify-between gap-3">
@@ -362,8 +336,8 @@ Open Graph 標籤：<head> 目前只有 <title>，尚未設定 og:title、og:des
         <svg id="japan-map" class="w-full h-full block"></svg>
       </div>
 
-      <!-- 浮動提示框 -->
-      <div id="map-tooltip" class="fixed z-50 opacity-0 glass-panel rounded-xl px-3 py-2 shadow-2xl border border-slate-700/90 text-xs max-w-[260px]">
+      <!-- 浮動提示框（窄螢幕與觸控裝置自動隱藏） -->
+      <div id="map-tooltip" class="hidden md:block fixed z-50 opacity-0 glass-panel rounded-xl px-3 py-2 shadow-2xl border border-slate-700/90 text-xs max-w-[260px]">
       </div>
     </section>
 
@@ -719,7 +693,7 @@ Open Graph 標籤：<head> 目前只有 <title>，尚未設定 og:title、og:des
         labelOffset: [0, 2]
       },
       {
-        id: 34, nameZh: '廣島縣', nameJa: '廣島県', nameEn: 'Hiroshima', type: '縣', region: '中國',
+        id: 34, nameZh: '廣島縣', nameJa: '広島県', nameEn: 'Hiroshima', type: '縣', region: '中國',
         emoji: '🦪', capital: '廣島市', nickname: '和平之城・嚴島海上鳥居',
         tags: ['宮島嚴島神社', '原爆圓頂和平公園', '尾道島波海道單車'],
         specialties: '廣島燒、宮島烤牡蠣、紅葉饅頭、尾道拉麵、瀨戶內檸檬',
@@ -819,7 +793,7 @@ Open Graph 標籤：<head> 目前只有 <title>，尚未設定 og:title、og:des
         labelOffset: [8, 6]
       },
       {
-        id: 46, nameZh: '鹿兒島縣', nameJa: '鹿兒島県', nameEn: 'Kagoshima', type: '縣', region: '九州',
+        id: 46, nameZh: '鹿兒島縣', nameJa: '鹿児島県', nameEn: 'Kagoshima', type: '縣', region: '九州',
         emoji: '🌋', capital: '鹿兒島市', nickname: '薩摩火山・世界遺產屋久島',
         tags: ['櫻島活火山', '指宿天然熱砂浴', '屋久島千年繩文杉'],
         specialties: '鹿兒島黑豬肉涮涮鍋、白熊挫冰、芋燒酎、薩摩揚魚餅',
@@ -1387,6 +1361,11 @@ Open Graph 標籤：<head> 目前只有 <title>，尚未設定 og:title、og:des
     // =========================================================================
     // 9. 初始化日本 47 都道府縣 D3 向量地圖（含沖繩專屬插圖框）
     // =========================================================================
+    function hideTooltip() {
+      const tooltip = document.getElementById('map-tooltip');
+      if (tooltip) tooltip.style.opacity = '0';
+    }
+
     async function initMap() {
       const container = document.getElementById('map-container');
       mapWidth = container.clientWidth || 880;
@@ -1394,7 +1373,8 @@ Open Graph 標籤：<head> 目前只有 <title>，尚未設定 og:title、og:des
 
       svg = d3.select('#japan-map')
         .attr('viewBox', `0 0 ${mapWidth} ${mapHeight}`)
-        .attr('preserveAspectRatio', 'xMidYMid meet');
+        .attr('preserveAspectRatio', 'xMidYMid meet')
+        .on('click', hideTooltip);
 
       gMap = svg.append('g');
       gInset = gMap.append('g').attr('class', 'inset-layer');
@@ -1404,6 +1384,7 @@ Open Graph 標籤：<head> 目前只有 <title>，尚未設定 og:title、og:des
 
       zoomBehavior = d3.zoom()
         .scaleExtent([1, 14])
+        .on('start', hideTooltip)
         .on('zoom', (event) => {
           currentZoomK = event.transform.k;
           gMap.attr('transform', event.transform);
@@ -1489,11 +1470,11 @@ Open Graph 標籤：<head> 目前只有 <title>，尚未設定 og:title、og:des
         pathOkinawa = pathMain;
       }
 
-      const tooltip = document.getElementById('map-tooltip');
-
       // 繪製沖繩獨立插圖框（整個框皆可點擊觸發沖繩，解決島嶼細小難點的問題）
       if (okinawaFeature) {
         const okiPref = byId.get(47);
+        const okiTitleFontSize = boxW < 160 ? '9px' : '10px';
+
         gInset.append('rect')
           .attr('class', 'okinawa-box')
           .attr('x', okinawaBoxRect.x)
@@ -1502,17 +1483,20 @@ Open Graph 標籤：<head> 目前只有 <title>，尚未設定 og:title、og:des
           .attr('height', okinawaBoxRect.h)
           .attr('rx', 12)
           .on('mousemove', (event) => showTooltip(event, okiPref))
-          .on('mouseleave', () => { tooltip.style.opacity = '0'; })
-          .on('click', () => selectPref(47, true));
+          .on('mouseleave', hideTooltip)
+          .on('click', (event) => {
+            event.stopPropagation();
+            selectPref(47, true);
+          });
 
         gInset.append('text')
-          .attr('x', okinawaBoxRect.x + 10)
-          .attr('y', okinawaBoxRect.y + 16)
+          .attr('x', okinawaBoxRect.x + 8)
+          .attr('y', okinawaBoxRect.y + 15)
           .attr('fill', '#94a3b8')
-          .attr('font-size', '10px')
+          .attr('font-size', okiTitleFontSize)
           .attr('font-weight', '600')
           .style('pointer-events', 'none')
-          .text('🌺 沖繩縣（琉球群島插圖）');
+          .text('🌺 沖繩縣（琉球群島）');
       }
 
       // 緩存主島多邊形
@@ -1533,10 +1517,9 @@ Open Graph 標籤：<head> 目前只有 <title>，尚未設定 og:title、og:des
         .on('mousemove', (event, d) => {
           showTooltip(event, d.__pref);
         })
-        .on('mouseleave', () => {
-          tooltip.style.opacity = '0';
-        })
+        .on('mouseleave', hideTooltip)
         .on('click', (event, d) => {
+          event.stopPropagation();
           if (d.__pref) {
             selectPref(d.__pref.id, true);
           }
@@ -1574,8 +1557,11 @@ Open Graph 標籤：<head> 目前只有 <title>，尚未設定 og:title、og:des
     }
 
     function showTooltip(event, p) {
+      if (window.matchMedia('(hover: none), (pointer: coarse)').matches || window.innerWidth < 768) {
+        return;
+      }
       const tooltip = document.getElementById('map-tooltip');
-      if (!p) return;
+      if (!p || !tooltip) return;
       const isChecked = checkedSet.has(p.id);
       tooltip.innerHTML = `
         <div class="flex items-center gap-2">
@@ -1603,6 +1589,8 @@ Open Graph 標籤：<head> 目前只有 <title>，尚未設定 og:title、og:des
     // 10. 綁定所有 UI 控制事件
     // =========================================================================
     function bindEvents() {
+      window.addEventListener('resize', hideTooltip);
+
       // 三種配色切換
       const mapSection = document.getElementById('map-section');
       document.querySelectorAll('.theme-btn').forEach(btn => {
